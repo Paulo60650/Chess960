@@ -19,6 +19,36 @@ const groups=[
 ]
 
 const css=`
+body{background:#f8f6f3;color:#201f36}
+header h1{display:flex;align-items:center;gap:6px;font:800 26px/1 system-ui,sans-serif;letter-spacing:-1.3px}
+header h1 img{border-radius:24%;margin-right:4px}
+header h1 b{color:#bc5022}
+main>div:first-child{min-width:0}
+button:not(.sq),input,select,aside{border-color:#dedbe1}
+button:not(.sq):hover,nav,#tag,.clock:not(.active){background:#ebe9ee}
+button.primary,button.on,.clock.active,#msg{background:#22213d;color:#fff;border-color:#22213d}
+button.primary:hover,button.on:hover{background:#423758;color:white}
+nav button.on,#moves button.on{background:#fff;color:#25203a}
+#moves,#analysis{background:#f6f2ee}
+#moves button.on{background:#f5ddbd}
+#quick .on small{color:#ffe7c0}
+html:not(.night) :is(label,small,.hint,#moves span,section [role=status]){color:#666074!important}
+html:not(.night) #quick button.on small{color:#ffe7c0!important}
+a{color:#975023}
+#board .sq.dark.last{background:#efb34d}
+#board .dest:not(.take):after{background:#271e4880}
+#board .take:not(.castle):after{border-color:#372a5499}
+#viewTools button[aria-pressed=true]{border:1px solid #d9904c}
+#maiaChoice{display:flex;gap:5px;margin:6px 0}
+#maiaChoice button{flex:1}
+#maiaIntro,#maiaState{font-size:13px;line-height:1.45;margin:8px 0}
+#maiaSettings{padding:9px 12px;border-radius:10px;background:#ca85431a}
+#maiaSettings label{margin:0}
+#maiaSettings select{margin-top:5px}
+#maiaProgress{width:100%;accent-color:#c25e30}
+@media(max-width:620px){header h1 img{width:28px;height:28px;margin-right:0}header h1{gap:3px;letter-spacing:-.8px}}
+@media(max-width:360px){header h1{font-size:15px!important}header .row{gap:2px!important}#tag{padding:5px}#styleBtn,#viewBtn,#flip{padding:6px!important}}
+
 #styleBtn,#viewBtn{padding:9px 11px;white-space:nowrap}
 #styleBtn svg{vertical-align:middle}
 #preferences{width:min(440px,96vw);max-height:92dvh;background:#fff;padding:0;box-shadow:0 12px 70px #0003}
@@ -30,7 +60,7 @@ const css=`
 #preferences .row button.fit{padding:7px 12px;width:auto}
 #preferences h3{margin:17px 0 8px;font-size:14px}
 #preferences small{margin:7px 0}
-#preferences button[aria-pressed=true],html.night #preferences button[aria-pressed=true]:hover{background:#e2f1e7;color:#154635;border-color:#207558;box-shadow:inset 0 0 0 1px #207558}
+#preferences button[aria-pressed=true],html.night #preferences button[aria-pressed=true]:hover{background:#ffe6c8;color:#4b2914;border-color:#b6612a;box-shadow:inset 0 0 0 1px #b6612a}
 #preferences .tiles{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:7px}
 #preferences .tiles button{display:flex;align-items:center;justify-content:flex-start;gap:6px;padding:6px;font-size:12px;line-height:1.15;text-align:left;overflow-wrap:anywhere}
 .swatch{width:26px;height:26px;flex:none;border-radius:5px;border:1px solid #0001;background:conic-gradient(var(--b) 25%,var(--a) 0 50%,var(--b) 0 75%,var(--a) 0)}
@@ -41,25 +71,26 @@ const css=`
 .sq:not(.last,.sel,.check),#sample div{background:var(--light)}
 .sq.dark:not(.last,.sel,.check),#sample div.dark{background:var(--dark)}
 .sq i{color:var(--lightInk)}.sq.dark i{color:var(--darkInk)}
-.sq:is(.last,.sel,.check) i{color:#193e35}
+.sq:is(.last,.sel,.check) i{color:#201f36}
 .sq.dest:after{box-shadow:0 0 0 1px #fff8}
-#threeView{overflow:hidden;position:relative;aspect-ratio:1;border-radius:12px;touch-action:none;background:radial-gradient(ellipse at 50% 40%,#faf9f2,#c5cec4)}
-#threeView canvas{display:block;width:100%;height:100%;touch-action:none;cursor:grab}
+#threeView{width:100%;min-width:0;overflow:hidden;position:relative;aspect-ratio:1/1;contain:size;border-radius:12px;touch-action:none;background:radial-gradient(ellipse at 50% 40%,#faf9f2,#d6ccc5)}
+#threeView canvas{position:absolute;inset:0;display:block;width:100%;height:100%;touch-action:none;cursor:grab}
 #threeView canvas:active{cursor:grabbing}
 #viewTools{display:flex;align-items:center;gap:5px;flex-wrap:wrap;margin:5px 0}
 #viewTools button{padding:7px 11px;font-size:15px}
 #viewTools small{flex:1;min-width:105px;font-size:12px;line-height:1.3}
-html.night{color-scheme:dark;background:#101918}
-.night body{color:#ebf3ee;background:#101918}
-.night :is(aside,dialog,#preferences,input,select,button:not(.sq,.on,.primary)){background:#1b2927;border-color:#3e504b;color:#e3ece7}
-.night :is(label,small,.hint,#moves span,section [role=status]){color:#adc5bb!important}
-.night :is(nav,#tag,.clock:not(.active),#moves,#analysis,#preferences button:not(.on,.primary):hover,button:not(.sq,.on,.primary):hover){background:#2b3c38}
+html.night{color-scheme:dark;background:#121129}
+.night body{color:#f4f3fd;background:#121129}
+.night :is(aside,dialog,#preferences,input,select,button:not(.sq,.on,.primary)){background:#201f36;border-color:#494560;color:#f8f6ff}
+.night :is(label,small,.hint,#moves span,section [role=status]){color:#ccc6da!important}
+.night :is(nav,#tag,.clock:not(.active),#moves,#analysis,#preferences button:not(.on,.primary):hover,button:not(.sq,.on,.primary):hover){background:#302f48}
+.night #quick .on small{color:white!important}
 .night nav button:not(.on){background:transparent}
-.night nav button.on,.night #moves button.on{background:#436657;color:white}
-.night .primary,.night button.on,.night .clock.active{background:#246b50;color:white}
+.night nav button.on,.night #moves button.on{background:#574969;color:white}
+.night .primary,.night button.on,.night .clock.active{background:#a44b22;color:white}
 .night a,.night h1 b{color:#fac08b}
-.night hr{border-color:#3e504b}
-.night #threeView{background:radial-gradient(ellipse at 50% 40%,#42504a,#14201d)}
+.night hr{border-color:#494560}
+.night #threeView{background:radial-gradient(ellipse at 50% 40%,#48465e,#151528)}
 @media(max-width:620px){#styleBtn span{display:none}#styleBtn,#viewBtn,#flip{padding:7px 9px}header .row{gap:4px}#tag{padding:6px 8px}header h1{font-size:clamp(16px,5vw,23px)}}
 @media(max-width:385px){#preferences .tiles{grid-template-columns:repeat(2,minmax(0,1fr))}#tag{font-size:11px}nav button{font-size:12px}}
 `
@@ -86,8 +117,8 @@ function vectorRules(){
 }
 const id=s=>document.getElementById(s)
 const styleKey='cavalier960.appearance.v1'
-const initial={theme:'Original',light:'#f6e8cb',dark:'#77a28c',men:'classic',night:false,volume:false}
-const contrast=h=>{const [r,g,b]=h.slice(1).match(/../g).map(x=>parseInt(x,16)/255).map(v=>v<=.04045?v/12.92:((v+.055)/1.055)**2.4);return .2126*r+.7152*g+.0722*b>.33?'#17271e':'#ffffff'}
+const initial={theme:'Érable',light:'#e0bf92',dark:'#bc7944',men:'classic',night:false,volume:false,brand:2}
+const contrast=h=>{const [r,g,b]=h.slice(1).match(/../g).map(x=>parseInt(x,16)/255).map(v=>v<=.04045?v/12.92:((v+.055)/1.055)**2.4);return .2126*r+.7152*g+.0722*b>.33?'#271d24':'#ffffff'}
 
 export function appearance(){
  const root=document.documentElement,board=id('board'),s={...initial}
@@ -95,15 +126,18 @@ export function appearance(){
  const v=JSON.parse(localStorage.getItem(styleKey))
  if(v&&['classic','line','brass'].includes(v.men)&&[v.light,v.dark].every(x=>/^#[0-9a-f]{6}$/i.test(x))){
  for(const k in s)if(typeof v[k]===typeof s[k])s[k]=v[k]
+ if(!v.brand&&v.theme==='Original')Object.assign(s,{theme:initial.theme,light:initial.light,dark:initial.dark})
  }
  }catch{}
+ const title=document.querySelector('header h1')
+ if(location.protocol!=='file:')title.innerHTML='<img alt="" src="./knight-192.png" width="38" height="38">Cavalier <b>960</b>'
  const style=document.createElement('style');style.textContent=css+vectorRules();document.head.append(style)
  id('flip').insertAdjacentHTML('beforebegin',`
  <button id="viewBtn" class="fit" title="Changer de dimension">3D</button>
  <button id="styleBtn" class="fit" aria-label="Personnalisation" title="Personnalisation"><svg width="18" height="18" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><path d="M2 5h4m4 0h8M2 15h8m4 0h4"/><circle cx="8" cy="5" r="2.5"/><circle cx="12" cy="15" r="2.5"/></svg><span> Apparence</span></button>`)
  board.insertAdjacentHTML('afterend',`<div id="threeView" hidden></div>
  <div id="viewTools" hidden><small>Glisse pour tourner · Molette ou pince pour zoomer · Clic droit ou deux doigts pour déplacer</small>
- <button id="shrink" aria-label="Dézoomer">−</button><button id="grow" aria-label="Zoomer">+</button>
+ <button id="projection" aria-pressed="true" title="Alterner entre vue carrée et vue libre">Vue carrée</button><button id="shrink" aria-label="Dézoomer">−</button><button id="grow" aria-label="Zoomer">+</button>
  <button id="resetCam" title="Réinitialiser la caméra">Recentrer</button></div>`)
  document.body.insertAdjacentHTML('beforeend',`
  <dialog id="preferences" aria-labelledby="prefTitle">
@@ -142,7 +176,7 @@ export function appearance(){
  root.style.setProperty('--'+k,s[k]);root.style.setProperty('--'+k+'Ink',contrast(s[k]))
  id(k+'Case').value=s[k]
  }
- document.querySelector('meta[name=theme-color]')?.setAttribute('content',s.night?'#101918':'#193e35')
+ document.querySelector('meta[name=theme-color]')?.setAttribute('content',s.night?'#121129':'#f8f6f3')
  id('selection').textContent=s.theme+'  ·  '+s.light.toUpperCase()+'  /  '+s.dark.toUpperCase()
  for(const [n,b] of buttons)pressed(b,n===s.theme)
  for(const k of ['classic','line','brass'])pressed(id(k),s.men===k)
@@ -265,7 +299,7 @@ function create3D(board,host,s){
  const cells=[],men=[],dots=[],hits=[],geoCache=new Map()
  const colors=[mat(0xfff4dd),mat(0x232933)]
  const disc=new T.CircleGeometry(.122,32),ringG=new T.RingGeometry(.373,.432,48)
- const dotMat=new T.MeshBasicMaterial({color:0x14694d}),castleMat=new T.MeshBasicMaterial({color:0xff9a0a})
+ const dotMat=new T.MeshBasicMaterial({color:0x393053}),castleMat=new T.MeshBasicMaterial({color:0xff9a0a})
  for(let i=0;i<64;i++){
  const x=i%8-3.5,z=(i>>3)-3.5
  const sq=mesh(block,new T.MeshLambertMaterial(),x,.015,z)
@@ -275,21 +309,37 @@ function create3D(board,host,s){
  sq.userData.index=p.userData.index=i
  hits.push(sq,p);cells.push(sq);men.push(p);dots.push(dot)
  }
- let yaw=0,tilt=.99,zoom=1,panX=0,panY=0,raf=0,side=0
+ let square=true,yaw=0,tilt=1.13,zoom=1,panX=0,panY=0,raf=0,side=0
  const clamp=(n,lo,hi)=>Math.min(hi,Math.max(lo,n))
  function paint(){
  raf=0
  if(host.hidden||!host.clientWidth)return
- if(side!==host.clientWidth){side=host.clientWidth;renderer.setSize(side,side,false)}
- const f=4.56*(Math.abs(Math.cos(yaw))+Math.abs(Math.sin(yaw)))/zoom
- camera.left=camera.bottom=-f;camera.top=camera.right=f
- camera.position.set(20*Math.sin(yaw)*Math.cos(tilt),20*Math.sin(tilt),20*Math.cos(yaw)*Math.cos(tilt))
- camera.lookAt(0,.35,0)
+ const width=host.clientWidth,height=host.clientHeight
+ if(!height)return
+ if(side!==width||canvas.height!==Math.floor(height*renderer.getPixelRatio())){
+ side=width;renderer.setSize(width,height,false)
+ }
+ // In square mode undo the foreshortening of the ground, keeping the height
+ // of the pieces visible. The same projection is used for picking.
+ const angle=square?Math.max(.94,tilt):tilt
+ const sin=Math.sin(angle),cos=Math.cos(angle),factor=square?sin:1
+ const extent=4.23*(Math.abs(Math.cos(yaw))+Math.abs(Math.sin(yaw)))
+ const ratio=width/height
+ const f=(Math.max(extent,(extent*sin+.98*cos)/factor*ratio)+.12)/zoom
+ camera.left=-f;camera.right=f;camera.top=f*factor/ratio;camera.bottom=-camera.top
+ camera.position.set(20*Math.sin(yaw)*cos,.59+20*sin,20*Math.cos(yaw)*cos)
+ camera.lookAt(0,.59,0)
  camera.translateX(panX);camera.translateY(panY)
  camera.updateProjectionMatrix();renderer.render(scene,camera)
  }
  function draw(){if(!raf)raf=requestAnimationFrame(paint)}
- const reset=()=>{yaw=panX=panY=0;tilt=.99;zoom=1;draw()}
+ function projection(){
+ id('projection').textContent=square?'Vue carrée':'Vue libre'
+ id('projection').setAttribute('aria-pressed',String(square))
+ draw()
+ }
+ id('projection').onclick=()=>{square=!square;tilt=square?1.13:.83;zoom=1;panX=panY=0;projection()}
+ const reset=()=>{square=true;yaw=panX=panY=0;tilt=1.13;zoom=1;projection()}
  function scale(v){zoom=clamp(v,.72,2.8);draw()}
  function refresh(){
  if(host.hidden||board.children.length!==64)return
@@ -300,7 +350,7 @@ function create3D(board,host,s){
  for(const m of colors){m.metalness=brass?.48:.1;m.roughness=brass?.29:.48}
  for(let i=0;i<64;i++){
  const el=board.children[i],has=c=>el.classList.contains(c),elPiece=el.querySelector('piece')
- const tint=has('check')?'#e74747':has('sel')?'#ffb239':has('last')?(has('dark')?'#b8c866':'#e9df87'):has('dark')?s.dark:s.light
+ const tint=has('check')?'#e74747':has('sel')?'#ffb239':has('last')?(has('dark')?'#efb34d':'#e9df87'):has('dark')?s.dark:s.light
  cells[i].material.color.set(tint).multiplyScalar(.73)
  const p=men[i],dot=dots[i]
  p.visible=!!elPiece
@@ -339,8 +389,8 @@ function create3D(board,host,s){
  if(pointers.size===2){let d=gap();if(dist>5)scale(zoom*d/dist);dist=d}
  if(pointers.size>1||e.buttons===2||e.shiftKey){
  const step=2*camera.right/Math.max(1,side)/pointers.size
- panX=clamp(panX-dx*step,-5,5);panY=clamp(panY+dy*step,-5,5)
- }else{yaw-=dx*.009;tilt=clamp(tilt+dy*.008,.23,1.56)}
+ panX=clamp(panX-dx*step,-5,5);panY=clamp(panY+dy*step*camera.top/camera.right,-5,5)
+ }else{yaw-=dx*.009;tilt=clamp(tilt+dy*.008,square?.94:.23,1.56)}
  draw()
  }
  canvas.onpointerup=e=>{
@@ -356,8 +406,8 @@ function create3D(board,host,s){
  switch(e.key){
  case 'ArrowLeft':yaw+=.15;break
  case 'ArrowRight':yaw-=.15;break
- case 'ArrowUp':tilt=clamp(tilt+.1,.23,1.56);break
- case 'ArrowDown':tilt=clamp(tilt-.1,.23,1.56);break
+ case 'ArrowUp':tilt=clamp(tilt+.1,square?.94:.23,1.56);break
+ case 'ArrowDown':tilt=clamp(tilt-.1,square?.94:.23,1.56);break
  case '+':scale(zoom*1.12);break
  case '-':scale(zoom/1.12);break
  case '0':reset();break
