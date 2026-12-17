@@ -30,7 +30,7 @@ const css=`
 #preferences .row button.fit{padding:7px 12px;width:auto}
 #preferences h3{margin:17px 0 8px;font-size:14px}
 #preferences small{margin:7px 0}
-#preferences button[aria-pressed=true]{background:#e2f1e7;color:#154635;border-color:#207558;box-shadow:inset 0 0 0 1px #207558}
+#preferences button[aria-pressed=true],html.night #preferences button[aria-pressed=true]:hover{background:#e2f1e7;color:#154635;border-color:#207558;box-shadow:inset 0 0 0 1px #207558}
 #preferences .tiles{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:7px}
 #preferences .tiles button{display:flex;align-items:center;justify-content:flex-start;gap:6px;padding:6px;font-size:12px;line-height:1.15;text-align:left;overflow-wrap:anywhere}
 .swatch{width:26px;height:26px;flex:none;border-radius:5px;border:1px solid #0001;background:conic-gradient(var(--b) 25%,var(--a) 0 50%,var(--b) 0 75%,var(--a) 0)}
