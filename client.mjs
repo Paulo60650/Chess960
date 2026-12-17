@@ -21,6 +21,126 @@ function remember(v){
 }
 const live=()=>mode==='online'&&!setup&&!g.result,other=c=>c==='white'?'black':'white',myColor=()=>g.players?.[0]===me?'white':'black'
 function toast(s){txt('msg',s);show('msg',true);clearTimeout(timer);timer=setTimeout(()=>show('msg',false),3500)}
+// Maia 3 is optional. Only the chosen position and level are processed, locally.
+$('heading').insertAdjacentHTML('afterend',`
+<div id="maiaOptions">
+<div id="maiaChoice"><button id="hotseat" class="on">À deux</button><button id="vsMaia">Maia 3</button></div>
+<div id="maiaSettings" hidden>
+<div class="row"><label>Niveau indicatif<select id="skill">${[800,1000,1200,1400,1600,1800,2000,2200].map(n=>'<option '+(n===1400?'selected':'')+'>'+n+'</option>').join('')}</select></label>
+<label>Ta couleur<select id="human"><option value="white">Blancs</option><option value="black">Noirs</option><option value="any">Hasard</option></select></label></div>
+<div id="maiaIntro"><a href="https://github.com/CSSLab/maia3" target="_blank" rel="noopener">Maia 3</a> joue sur cet appareil. Premier chargement d’environ 57 Mo. Niveau indicatif en Chess960.</div>
+</div></div>`)
+$('status').insertAdjacentHTML('afterend','<div id="maiaBox" hidden><div id="maiaState" role="status"></div><progress id="maiaProgress" max="100" hidden></progress><button id="retryMaia" hidden>Réessayer</button></div>')
+let vs=false,engine=null,ready=false,loading=false,thinking=null,issue='',watchdog
+const maiaGame=()=>mode==='local'&&!setup&&!!g.bot
+const botTurn=()=>maiaGame()&&!g.result&&g.turn===g.bot
+function setOpponent(value){
+ vs=value
+ $('hotseat').classList.toggle('on',!vs);$('vsMaia').classList.toggle('on',vs)
+ render()
+}
+$('maiaProgress').insertAdjacentHTML('afterend','<button id="cancelMaia" hidden>Annuler le chargement</button>')
+click('cancelMaia',()=>{resetEngine();if(maiaGame())issue='Chargement interrompu.';render()})
+click('hotseat',()=>setOpponent(false))
+click('vsMaia',()=>setOpponent(true))
+click('retryMaia',()=>{issue='';launchMaia()})
+function resetEngine(){
+ clearTimeout(watchdog);engine?.terminate();engine=null;ready=false;thinking=null;loading=false
+}
+function engineError(){
+ resetEngine()
+ issue='Maia 3 n’a pas pu démarrer. Vérifie la connexion et les ressources du navigateur.'
+ render()
+}
+function launchMaia(){
+ if(loading||ready)return
+ issue='';loading=true
+ if(offline){loading=false;issue='Ouvre la version web de Cavalier 960 pour utiliser Maia.';render();return}
+ try{
+ const w=engine=new Worker('./maia3-worker.mjs',{type:'module'})
+ watchdog=setTimeout(engineError,180000)
+ w.onerror=()=>{if(engine===w)engineError()}
+ w.onmessage=({data})=>{
+ if(engine!==w)return
+ if(data.error)return engineError()
+ if(data.progress!=null){
+ $('maiaProgress').value=data.progress
+ txt('maiaState',data.progress===100?'Initialisation de Maia…':'Chargement de Maia · '+data.progress+' %')
+ return
+ }
+ clearTimeout(watchdog)
+ if(data.ready){
+ ready=true;loading=false;$('start').disabled=false;if(maiaGame())g.stamp=Date.now()
+ if(setup&&mode==='local'&&vs)$('start').click()
+ else render()
+ return
+ }
+ const task=thinking
+ if(!task||!data.scores)return
+ setTimeout(()=>{
+ if(thinking!==task||engine!==w)return
+ thinking=null
+ if(!botTurn()||task.game!==g||task.ply!==g.moves.length){render();return}
+ try{
+ const move=chooseMaia(task.moves,data.scores)
+ action(g,g.bot,'move',move);go(g.moves.length)
+ }catch(e){engineError()}
+ },Math.max(0,480-(performance.now()-task.since)))
+ }
+ w.postMessage({init:true});$('maiaProgress').value=0
+ render()
+ }catch{engineError()}
+}
+// Maia uses a1=0, white to move, 64 x 12 piece channels and 4352 move scores.
+// chessops supplies legal moves, including Chess960 king-to-rook castling.
+function encodeMaia(board){
+ const tokens=new Float32Array(768),moves=[]
+ const flipRank=board.turn==='black'?56:0
+ for(const [sq,p] of board.board){
+ const role=['pawn','knight','bishop','rook','queen','king'].indexOf(p.role)
+ tokens[(sq^flipRank)*12+role+(p.color===board.turn?0:6)]=1
+ }
+ for(const [from,dests] of board.allDests())for(const to of dests){
+ const a=from^flipRank,b=to^flipRank,u=makeSquare(from)+makeSquare(to)
+ if(board.board.pawn.has(from)&&b>=56){
+ for(const [k,suffix] of [...'qrbn'].entries())moves.push([u+suffix,4096+(a%8)*32+(b%8)*4+k])
+ }else{
+ const castle=board.board.king.has(from)&&board.board[board.turn].has(to)
+ // Standard castling logits are proxies for the two Chess960 castles.
+ // Keep the true UCI_Chess960 move even if the king does not move.
+ moves.push([u,castle?4*64+(b>a?6:2):a*64+b])
+ }
+ }
+ return {tokens,moves}
+}
+function chooseMaia(moves,scores){
+ const peak=Math.max(...moves.map(([,i])=>scores[i]))
+ const weights=moves.map(([,i])=>Math.exp(scores[i]-peak))
+ let pick=Math.random()*weights.reduce((a,b)=>a+b,0)
+ for(let i=0;i<moves.length;i++)if((pick-=weights[i])<=0)return moves[i][0]
+ return moves.at(-1)[0]
+}
+function updateMaia(){
+ const preparing=mode==='local'&&setup&&vs
+ show('maiaOptions',mode==='local'&&setup)
+ show('maiaSettings',vs)
+ show('maiaBox',(preparing||maiaGame())&&(loading||!!issue||botTurn()))
+ show('maiaProgress',loading);show('cancelMaia',loading)
+ show('retryMaia',!!issue&&!offline)
+ $('start').disabled=loading
+ $('hotseat').disabled=loading
+ if(preparing)txt('start',loading?'Chargement…':'Jouer contre Maia')
+ if(loading)txt('maiaState','Chargement de Maia…')
+ else if(issue)txt('maiaState',issue)
+ else if(botTurn())txt('maiaState','Maia réfléchit…')
+ if(!botTurn()||thinking||!ready||issue)return
+ if(g.claim){action(g,g.bot,'claim');render();return}
+ const {tokens,moves}=encodeMaia(load(g.fens.at(-1)))
+ thinking={game:g,ply:g.moves.length,moves,since:performance.now()}
+ watchdog=setTimeout(engineError,30000)
+ engine.postMessage({tokens,level:g.skill},[tokens.buffer])
+}
+
 function clocks(){
  for(let [id,c] of [['top',flip?'white':'black'],['bottom',flip?'black':'white']]){
  let t=Math.max(0,Math.ceil((g[c]-(g.turn===c&&!g.result&&!setup?Date.now()-g.stamp:0))/1000)),s=g.t?Math.floor(t/60)+':'+String(t%60).padStart(2,'0'):'∞'
@@ -28,7 +148,7 @@ function clocks(){
  let html='<span>'+(c==='white'?'○ ':'● ')+label+(me&&label===me?' · toi':'')+'</span><span class="clock '+(g.turn===c&&!g.result?'active':'')+'">'+s+'</span>'
  if($(id).innerHTML!==html)$(id).innerHTML=html
  }}
-setInterval(()=>{if(!setup&&mode==='local'&&!g.result){clock(g);if(g.result)render()}clocks()},200)
+setInterval(()=>{if(!setup&&mode==='local'&&!g.result&&!(maiaGame()&&(loading||issue))){clock(g);if(g.result)render()}clocks()},200)
 function board(){
  const b=load(g.fens[ply]),d=sel===null?null:b.dests(sel),last=ply?parseUci(g.uci[ply-1]):null
  $('board').replaceChildren()
@@ -41,6 +161,7 @@ function board(){
  }}
 function choose(k,b){
  if(setup){if(mode==='local')toast('Lance la partie ou ouvre Analyse');return}
+ if(botTurn())return
  if(mode!=='study'&&(g.result||ply!==g.moves.length||live()&&myColor()!==g.turn))return
  if(sel!==null&&b.dests(sel).has(k)){
  let u=makeSquare(sel)+makeSquare(k),prom=b.board.get(sel).role==='pawn'&&(k<8||k>=56)
@@ -62,7 +183,7 @@ function move(u){
 }
 function send(a,u){
  if(mode==='online'){api(a,{id:g.id,ply:g.moves.length,u});return}
- try{action(g,g.turn,a,u);ply=g.moves.length}catch(e){toast(e.message)}
+ try{action(g,maiaGame()&&a==='resign'?other(g.bot):g.turn,a,u);ply=g.moves.length}catch(e){toast(e.message)}
  render()
 }
 function render(){
@@ -83,6 +204,8 @@ function render(){
  $('draw').disabled=live()&&g.offer===myColor()
  txt('claim',g.claim?'Réclamer la nulle':claim?'Annuler':'Réclamer')
  $('claim').disabled=live()&&myColor()!==g.turn
+ show('draw',!maiaGame())
+ if(maiaGame())$('claim').disabled=botTurn()
  $('moves').replaceChildren()
  g.moves.forEach((s,i)=>{
  if(i%2===0){let l=document.createElement('span');l.textContent=(i/2+1)+'.';$('moves').append(l)}
@@ -90,7 +213,7 @@ function render(){
  })
  let e=$('moves').querySelector('.on');if(e)$('moves').scrollTop=e.offsetTop-$('moves').offsetTop-52
  $('prev').disabled=$('first').disabled=!ply;$('next').disabled=$('last').disabled=ply===g.moves.length
- board();clocks();analyze()
+ board();clocks();analyze();updateMaia()
 }
 function go(i){ply=i;sel=null;claim=false;render()}
 function preview(n){if(!Number.isInteger(n)||n<0||n>959)return;g=fresh(n);$('num').value=n;go(0)}
@@ -99,7 +222,7 @@ click('flip',()=>{flip=!flip;board();clocks()})
 click('first',()=>go(0));click('prev',()=>go(ply-1));click('next',()=>go(ply+1));click('last',()=>go(g.moves.length))
 click('minus',()=>preview((g.n+959)%960));click('plus',()=>preview((g.n+1)%960));click('random',()=>preview(Math.floor(Math.random()*960)))
 $('num').oninput=()=>{let n=$('num').valueAsNumber;if(Number.isInteger(n)&&n>=0&&n<960){g=fresh(n);go(0)}}
-click('new',()=>{if(mode==='local'&&!g.result&&!confirm('Quitter la partie en cours ?'))return;if(mode==='online')hiddenGame=g.id;reset()})
+click('new',()=>{if(mode==='local'&&!g.result&&!confirm('Quitter la partie en cours ?'))return;if(mode==='online')hiddenGame=g.id;if(maiaGame())issue='';reset()})
 click('resign',()=>{if(confirm('Abandonner la partie ?'))send('resign')})
 click('draw',()=>send('draw'))
 click('claim',()=>{if(g.claim)send('claim');else{claim=!claim;if(claim)toast('Joue le coup prévu pour réclamer une répétition ou les 50 coups.');render()}})
@@ -114,9 +237,18 @@ click('start',()=>{
  if(!$('num').value||!$('num').checkValidity())return toast('Choisis un numéro de 0 à 959')
  if(mode!=='study'&&(!Number.isInteger(t)||!Number.isInteger(inc)||t<0||t>180||inc<0||inc>60||!t&&inc))return toast('Vérifie la cadence. Sans limite = 0 + 0.')
  if(mode==='online')return api('create',{pos:$('pick').value==='random'?-1:g.n,t,inc,side:$('side').value,friend:$('friend').value.trim()})
- setup=false;g=mode==='study'?fresh(g.n):fresh(g.n,t,inc);go(0)
+ if(mode==='local'&&vs&&!ready){launchMaia();return}
+ setup=false;g=mode==='study'?fresh(g.n):fresh(g.n,t,inc)
+ if(mode==='local'&&vs){
+ const side=$('human').value
+ const human=side==='any'?(Math.random()<.5?'white':'black'):side
+ g.bot=other(human);g.skill=Number($('skill').value);flip=human==='black'
+ g.players=['white','black'].map(c=>c===human?'Toi':'Maia 3 · '+g.skill)
+ }
+ go(0)
 })
 for(let tab of ['local','online','study'])click(tab,()=>{
+ if(loading)return toast('Chargement de Maia en cours')
  if(tab===mode){if(tab==='online'&&!offline)api('state');return}
  if(live()||net.q||pending&&pending!=='state')return toast('Termine la partie ou annule la recherche avant de changer de mode.')
  if(mode==='local')localGame={g,setup,ply,flip}
