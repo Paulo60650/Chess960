@@ -1,0 +1,569 @@
+name: Cavalier 960
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: pages
+  cancel-in-progress: false
+jobs:
+  source:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    outputs:
+      revision: ${{ steps.head.outputs.sha }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Initialiser les sources du dépôt vide
+        if: hashFiles('package.json') == ''
+        run: |
+          cat > .gitignore <<'END960'
+          node_modules/
+          Cavalier960/
+          dist/
+          *.sqlite*
+          .env*
+          END960
+          cat > README.md <<'END960'
+          # Cavalier 960
+
+          [Ouvrir la PWA](https://paulo60650.github.io/Chess960/)
+
+          Choisissez un départ de 0 à 959 ou lancez le dé. Pour roquer, touchez le roi puis la tour. Analyse locale avec Stockfish 17.1 Lite, export PGN et cadences personnalisées. Attendez la mention « Disponible hors connexion » puis utilisez Installer.
+
+          ## Développement
+
+          Avec Node 24, exécutez `npm install`, `npm test` puis `npm run build`. Pour les icônes de la PWA, installez Pillow et CairoSVG et lancez `python3 icons.py`. Servez le dossier dist en HTTPS ou sur localhost.
+
+          ## Multijoueur
+
+          GitHub Pages héberge le jeu local. Pour les comptes et les défis, lancez `npm start` après compilation puis ouvrez http://127.0.0.1:3000/ dans deux profils séparés. Pour un groupe privé distant, hébergez cette instance Node derrière un proxy HTTPS conservant Host, avec SECURE=1 et stockage persistant. Ne servez jamais le dossier contenant joueurs.sqlite. Parties amicales uniquement. Certaines positions mortes complexes ne sont pas reconnues.
+
+          ## Licence
+
+          GPL v3. [Texte](https://www.gnu.org/licenses/gpl-3.0.html). [chessops](https://github.com/niklasf/chessops), pièces Cburnett via [Chessground](https://github.com/lichess-org/chessground), [Stockfish.js, sources de la version utilisée](https://github.com/nmrugg/stockfish.js/tree/602fd7e1a571a2be71f242942db90483731f2a1f), Stockfish et contributeurs, réseau Linmiao Xu. Le script de compilation embarque le WebAssembly dans le worker pour le jeu hors ligne.
+          END960
+          cat > package.json <<'END960'
+          {
+            "name":"cavalier960","private":true,"license":"GPL-3.0-only","type":"module",
+            "scripts":{"build":"node build.mjs","test":"node tests.mjs","start":"node Cavalier960/serveur.mjs"},
+            "dependencies":{"@lichess-org/chessground":"10.5.0","chessops":"0.15.2","stockfish":"17.1.0","esbuild":"0.28.2"}
+          }
+          END960
+          cat > rules.mjs <<'END960'
+          import {Chess,fen,parseUci,san} from 'chessops'
+          export function rank(n){
+           if(!Number.isInteger(n)||n<0||n>959)throw Error('Numéro de 0 à 959')
+           let a=Array(8).fill(''),free=()=>a.flatMap((p,i)=>p?[]:[i])
+           a[2*(n%4)+1]='B';n>>=2;a[2*(n%4)]='B';n>>=2
+           a[free()[n%6]]='Q';n=Math.floor(n/6)
+           let [i,j]=['01','02','03','04','12','13','14','23','24','34'][n],f=free()
+           a[f[i]]=a[f[j]]='N';free().forEach((x,k)=>a[x]='RKR'[k])
+           return a.join('')
+          }
+          export function initial(n){
+           const r=rank(n)
+           return r.toLowerCase()+'/pppppppp/8/8/8/8/PPPPPPPP/'+r+' w KQkq - 0 1'
+          }
+          export const load=f=>Chess.fromSetup(fen.parseFen(f).unwrap()).unwrap()
+          export const key=f=>f.split(' ').slice(0,4).join(' ')
+          export const name=c=>c==='white'?'Blancs':'Noirs'
+          export function fresh(n,t=0,inc=0){
+           return {n,t,inc,fens:[initial(n)],moves:[],uci:[],turn:'white',white:t*60000,black:t*60000,stamp:Date.now(),result:'',offer:'',claim:''}
+          }
+          export function clock(g,now=Date.now()){
+           if(!g.t||g.result)return
+           let c=g.turn
+           g[c]-=Math.max(0,now-g.stamp);g.stamp=now
+           if(g[c]<=0){
+           g[c]=0;let opp=c==='white'?'black':'white'
+           g.result=load(g.fens.at(-1)).hasInsufficientMaterial(opp)?'Nulle au temps':name(opp)+' gagnent au temps'
+           }
+          }
+          export function play(g,u,claim=false){
+           if(g.result)throw Error('Partie terminée')
+           let b=load(g.fens.at(-1)),m=typeof u==='string'&&parseUci(u)
+           if(!m||'role'in m||!b.isLegal(m)||!b.dests(m.from).has(m.to))throw Error('Coup illégal')
+           let s=san.makeSan(b,m);b.play(m)
+           let f=fen.makeFen(b.toSetup()),k=key(f),reps=1+g.fens.filter(x=>key(x)===k).length
+           let reason=reps>=3?'répétition':b.halfmoves>=100?'50 coups':''
+           if(claim&&reason){g.result='Nulle par '+reason;return}
+           if(claim)throw Error('Ce coup ne permet pas de réclamer la nulle')
+           g.claim=reason;g.moves.push(s);g.uci.push(u);g.fens.push(f)
+           if(g.t)g[g.turn]+=g.inc*1000
+           g.turn=b.turn;if(g.offer===g.turn)g.offer=''
+           if(b.isCheckmate())g.result='Mat · '+name(b.turn==='white'?'black':'white')+' gagnent'
+           else if(b.isStalemate())g.result='Nulle · pat'
+           else if(b.isInsufficientMaterial())g.result='Nulle · matériel insuffisant'
+           else if(reps>=5||b.halfmoves>=150)g.result='Nulle · '+(reps>=5?'cinq répétitions':'75 coups')
+          }
+          export function action(g,c,a,u){
+           clock(g);if(g.result)return
+           if(a==='resign'){g.result=name(c)+' abandonnent';return}
+           if(a==='draw'){
+           if(g.offer&&(!g.players||g.offer!==c))g.result='Nulle par accord'
+           else g.offer=c
+           return}
+           if(c!==g.turn)throw Error('Au tour des '+name(g.turn))
+           if(a==='claim'&&g.claim)g.result='Nulle par '+g.claim
+           else if(a==='move'||a==='claim')play(g,u,a==='claim')
+           else throw Error('Action inconnue')
+          }
+          END960
+          cat > tests.mjs <<'END960'
+          import {fresh,play,initial,rank,load,action} from './rules.mjs'
+          import {makeSquare,parseUci} from 'chessops'
+          import assert from 'node:assert/strict'
+          let all=new Set(),cases=0
+          for(let n=0;n<960;n++){
+           let r=rank(n);all.add(r);assert.match(r,/R.*K.*R/);assert.equal((r.lastIndexOf('B')-r.indexOf('B'))%2,1)
+           let pos=load(initial(n));assert.equal(pos.castles.castlingRights.size(),4)
+           for(let color of ['w','b'])for(let right of [true,false]){
+           let k=r.indexOf('K'),t=right?r.lastIndexOf('R'):r.indexOf('R'),a=r.split('').map((x,i)=>i===t||i===k?x:'1').join('').replace(/1+/g,s=>s.length)
+           let black=color==='b',base=black?56:0
+           let f=(black?a.toLowerCase()+'/8/8/8/8/8/PPPPPPPP/4K3':'4k3/pppppppp/8/8/8/8/8/'+a)+' '+color+' '+(black?'kq':'KQ')[right?0:1]+' - 0 1'
+           let b=load(f),m={from:k+base,to:t+base};assert(b.isLegal(m));b.play(m);assert.equal(b.board.get(base+(right?6:2)).role,'king');assert.equal(b.board.get(base+(right?5:3)).role,'rook');cases++
+           }}
+          assert.equal(all.size,960);assert.equal(rank(518),'RNBQKBNR')
+          for(let f of ['4kr2/8/8/8/8/8/8/4K2R w K - 0 1','4k3/8/8/8/8/8/8/4KB1R w K - 0 1','4r1k1/8/8/8/8/8/8/4K2R w K - 0 1','4k1r1/8/8/8/8/8/8/4K2R w K - 0 1'])assert(!load(f).isLegal(parseUci('e1h1')))
+          assert(!load('4k3/8/8/8/8/8/8/rRK5 w Q - 0 1').isLegal(parseUci('c1b1')))
+          function run(s){let g=fresh(518);for(let u of s.trim().split(' '))play(g,u);return g}
+          assert.match(run('f2f3 e7e5 g2g4 d8h4').result,/Mat/)
+          assert.match(run('g1f3 g8f6 f3g1 f6g8 '.repeat(4)).result,/cinq/)
+          assert.match(run('g1f3 g8f6 f3g1 f6g8 '.repeat(2)).claim,/répétition/)
+          assert.equal(run('e2e4 a7a6 e4e5 d7d5 e5d6').moves.at(-1),'exd6')
+          assert.throws(()=>play(fresh(518),'e2e5'))
+          assert(load('7k/5Q2/6K1/8/8/8/8/8 b - - 0 1').isStalemate())
+          for(let c of 'qrbn')assert(load('7k/P7/8/8/8/8/8/4K3 w - - 0 1').isLegal(parseUci('a7a8'+c)))
+          console.log(all.size,'positions,',cases,'roques isolés et tests de règles OK')
+          END960
+          cat > page <<'END960'
+          <!doctype html><html lang="fr"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Cavalier 960</title>
+          <style>
+          PIECES
+          [hidden]{display:none!important}*{box-sizing:border-box}body{margin:0;background:#f4f3ec;color:#193e35;font:15px system-ui,sans-serif}
+          header,main{max-width:1070px;margin:auto;padding:0 20px}header,.row,.player,nav{display:flex;align-items:center;gap:8px}header,.player{justify-content:space-between}header{height:78px}h1{font:bold 28px Georgia;letter-spacing:-1px;margin:0}h1 b{color:#ae5d32}h2{font: bold 25px Georgia;margin:6px 0 15px}main{display:grid;grid-template-columns:minmax(0,1.58fr) minmax(340px,1fr);gap:28px;align-items:start}
+          button,input,select{font:inherit;border:1px solid #d6ddd4;border-radius:9px;color:inherit;background:white;min-width:0;padding:10px;font-weight:550}button{cursor:pointer;touch-action:manipulation}button:hover{background:#e8efe6}button:disabled{opacity:.42;cursor:default}
+          .primary,button.on{background:#165641;color:white;border-color:#165641}.primary:hover{background:#23694f}.primary{width:100%;padding:14px}
+          #board{display:grid;grid-template-columns:repeat(8,1fr);aspect-ratio:1;border-radius:9px;overflow:hidden;box-shadow:0 5px 16px #16332418}
+          .sq{position:relative;padding:0;border:0;border-radius:0;background:#f6e8cb;display:grid;place-items:center;aspect-ratio:1}
+          .sq.dark{background:#77a28c}.sq:hover{box-shadow:inset 0 0 0 3px #a2704155}
+          .sq.last{background:#e9df87}.sq.dark.last{background:#b8c866}.sq.sel{background:#efb05d}.sq.check{background:#e27867}
+          piece{display:block;width:87%;height:87%;background-size:contain;background-repeat:no-repeat;pointer-events:none}
+          .sq i{position:absolute;font:600 clamp(9px,1vw,12px) system-ui;color:#48745e;left:3px;top:1px}.dark i{color:#fff}.sq i.file{inset:auto 3px 1px auto}
+          .dest:after{content:'';position:absolute;width:29%;height:29%;border-radius:100%;background:#123d3566}
+          .take:after{width:85%;height:85%;background:none;border:4px solid #18573f88}.castle:after{border-color:#f59b27}
+          .player{height:49px;font-weight:650}.clock{font:bold 21px monospace;background:#e2e5dc;padding:6px 13px;border-radius:7px}.active{background:#193e35;color:white}
+          aside{background:white;border-radius:18px;border:1px solid #e0e3db;overflow:hidden;box-shadow:0 8px 24px #26362b06}
+          nav{padding:6px;background:#e5e9e1;gap:3px}nav button{flex:1;background:none;border:0;padding:12px 3px;font-size:14px}nav button.on{background:white;color:#174e3c;box-shadow:0 2px 6px #0001}
+          section{padding:20px}label,small,.hint{display:block;color:#63786d;font-size:13px;line-height:1.55}label{margin:14px 0 6px;font-weight:600}input,select{width:100%}.row>*{flex:1}.row{margin:8px 0}.row .fit{flex:0 0 auto}.hint{margin:12px 0}#status{font-weight:650;font-size:16px;margin-bottom:12px}
+          #moves{max-height:132px;overflow:auto;display:grid;grid-template-columns:1fr 2fr 2fr;align-items:center;background:#f5f6f1;border-radius:9px}
+          #moves button{background:transparent;border:0;text-align:left;padding:6px}#moves button.on{background:#dceade;color:#154635}#moves span{text-align:center;color:#829187}
+          #analysis{background:#ecf3eb;padding:14px;border-radius:10px;margin:12px 0;line-height:1.65}#analysis b{font-size:20px}hr{border:0;border-top:1px solid #e5e8e2;margin:16px 0}#msg{position:fixed;bottom:15px;left:50%;transform:translateX(-50%);background:#193e35;color:white;padding:13px;border-radius:10px;z-index:5;width:max-content;max-width:94%}dialog{border:none;border-radius:16px;color:inherit;max-width:94vw}dialog::backdrop{background:#0b241e77}#quick{display:grid;grid-template-columns:repeat(3,1fr);gap:6px}#quick button{font-size:17px;padding:8px}#quick .on small{color:#d5eadf}details{font-size:13px;line-height:1.6;margin:13px 0}summary{cursor:pointer;font-weight:650}#tag{background:#e6e9df;border-radius:30px;padding:7px 12px;font-size:13px;font-weight:bold}
+          @media(max-width:770px){main{grid-template-columns:1fr;gap:10px;max-width:580px}header,main{padding:0 10px}header{height:57px}h1{font-size:23px}.player{height:38px}.clock{font-size:17px;padding:4px 10px}section{padding:14px}aside{margin-bottom:20px}#flip{font-size:0}#flip:after{content:'↻';font-size:17px}}
+          </style>
+          <header><h1>♞ Cavalier <b>960</b></h1><div class="row"><span id="tag" class="fit"></span><button id="flip" class="fit" title="Retourner l’échiquier">↻ Retourner</button></div></header>
+          <main><div><div class="player" id="top"></div><div id="board" class="cg-wrap"></div><div class="player" id="bottom"></div></div>
+          <aside><nav><button id="local">Jouer</button><button id="online">En ligne</button><button id="study">Analyse</button></nav>
+          <section>
+          <div id="status"></div>
+          <div id="game">
+          <div id="moves"></div>
+          <div class="row"><button id="first">|‹</button><button id="prev">‹</button><button id="next">›</button><button id="last">›|</button></div>
+          <div id="analysis" hidden></div>
+          <div class="row" id="actions"><button id="draw">Nulle</button><button id="claim">Réclamer</button><button id="resign">Abandon</button></div>
+          <div class="row"><button id="export">PGN ↓</button><button id="new">Nouvelle partie</button></div>
+          </div>
+          <div id="login" hidden><h2>Mon compte</h2><p id="offline" class="hint" hidden>Pour jouer en ligne, ouvre l’adresse du serveur Cavalier 960 dans ton navigateur. Le guide du dossier ZIP explique comment le lancer.</p>
+          <form id="auth"><input id="user" autocomplete="username" placeholder="Pseudo" required minlength="3" maxlength="20"><div class="row"><input type="password" id="pass" autocomplete="current-password" placeholder="Mot de passe · 8 caractères min." required minlength="8"></div><div class="row"><button class="primary">Connexion</button><button type="button" id="register">Créer un compte</button></div></form></div>
+          <div id="setup">
+          <h2 id="heading">Créer une partie</h2>
+          <div id="position"><label>Position de départ · 0 à 959</label>
+          <div class="row"><button id="minus" class="fit">−</button><input id="num" type="number" min="0" max="959" value="518" aria-label="Numéro de position"><button id="plus" class="fit">+</button><button id="random" class="fit">⚄ Hasard</button></div>
+          <small id="rank"></small></div>
+          <div id="netsettings" hidden><label>Appariement</label><select id="pick"><option value="random">Position tirée à la rencontre</option><option value="chosen">Position affichée</option></select><div class="row"><input id="friend" placeholder="Pseudo adverse ou laisser vide" maxlength="20"></div><select id="side"><option value="any">Couleur au hasard</option><option value="white">Blancs</option><option value="black">Noirs</option></select></div>
+          <div id="timing"><label>Cadence</label><div id="quick"></div>
+          <div class="row"><label>Minutes<input id="minutes" type="number" min="0" max="180" value="0"></label><label>Ajout (s)<input id="inc" type="number" min="0" max="60" value="0"></label></div></div>
+          <button class="primary" id="start">Jouer à deux sur cet écran</button>
+          </div>
+          <div id="lobby" hidden><div id="waiting"></div><div id="offers"></div><div class="row"><button id="logout"></button></div></div>
+          <details><summary>Comment roquer en Chess960 ?</summary>Sélectionne ton roi, puis la tour entourée en orange. Pour O-O, le roi termine en g et la tour en f. Pour O-O-O, ils terminent en c et d. Il arrive qu’une pièce reste sur place ou que les deux échangent leurs cases. Le roi ne peut pas être en échec, traverser une case attaquée ou finir en échec.</details>
+          <small id="hint">Sélectionne une pièce puis sa destination. La position 518 est celle des échecs classiques.</small>
+          </section></aside></main>
+          <dialog id="promo"><h2>Promotion</h2><div class="row"></div></dialog><div id="msg" hidden></div>
+          <script>MAINJS</script></html>
+          END960
+          cat > client.mjs <<'END960'
+          import {fresh,load,name,action,clock,rank,initial} from './rules.mjs'
+          import {makeSquare,parseUci,san} from 'chessops'
+          const $=s=>document.getElementById(s),show=(s,v)=>$(s).hidden=!v,txt=(s,v)=>$(s).textContent=v,click=(s,f)=>$(s).onclick=f
+          let mode='local',setup=true,g=fresh(518),ply=0,sel=null,flip=false,me='',net={},pending=false,claim=false,timer,worker,offline=location.protocol==='file:',localGame,hiddenGame=''
+          const live=()=>mode==='online'&&!setup&&!g.result,other=c=>c==='white'?'black':'white',myColor=()=>g.players?.[0]===me?'white':'black'
+          function toast(s){txt('msg',s);show('msg',true);clearTimeout(timer);timer=setTimeout(()=>show('msg',false),3500)}
+          function clocks(){
+           for(let [id,c] of [['top',flip?'white':'black'],['bottom',flip?'black':'white']]){
+           let t=Math.max(0,Math.ceil((g[c]-(g.turn===c&&!g.result&&!setup?Date.now()-g.stamp:0))/1000)),s=g.t?Math.floor(t/60)+':'+String(t%60).padStart(2,'0'):'∞'
+           let label=g.players?.[c==='white'?0:1]||name(c)
+           let html='<span>'+(c==='white'?'○ ':'● ')+label+(me&&label===me?' · toi':'')+'</span><span class="clock '+(g.turn===c&&!g.result?'active':'')+'">'+s+'</span>'
+           if($(id).innerHTML!==html)$(id).innerHTML=html
+           }}
+          setInterval(()=>{if(!setup&&mode==='local'&&!g.result){clock(g);if(g.result)render()}clocks()},200)
+          function board(){
+           const b=load(g.fens[ply]),d=sel===null?null:b.dests(sel),last=ply?parseUci(g.uci[ply-1]):null
+           $('board').replaceChildren()
+           for(let i=0;i<64;i++){
+           let k=flip?i^7:i^56,p=b.board.get(k),sq=makeSquare(k),el=document.createElement('button')
+           el.className='sq'+((i%8+(i>>3))%2?' dark':'')+(last&&(last.from===k||last.to===k)?' last':'')+(sel===k?' sel':'')+(p?.role==='king'&&p.color===b.turn&&b.isCheck()?' check':'')+(d?.has(k)?' dest'+(p?' take':'')+(p?.color===b.turn?' castle':''):'')
+           el.dataset.sq=sq;el.title=sq;el.setAttribute('aria-label',sq+(p?' '+p.role+' '+p.color:''))
+           el.innerHTML=(i%8===0?'<i>'+sq[1]+'</i>':'')+(i>=56?'<i class="file">'+sq[0]+'</i>':'')+(p?'<piece class="'+p.role+' '+p.color+'"></piece>':'')
+           el.onclick=()=>choose(k,b);$('board').append(el)
+           }}
+          function choose(k,b){
+           if(setup){if(mode==='local')toast('Lance la partie ou ouvre Analyse');return}
+           if(mode!=='study'&&(g.result||ply!==g.moves.length||live()&&myColor()!==g.turn))return
+           if(sel!==null&&b.dests(sel).has(k)){
+           let u=makeSquare(sel)+makeSquare(k),prom=b.board.get(sel).role==='pawn'&&(k<8||k>=56)
+           sel=null
+           if(prom){
+           let r=$('promo').querySelector('.row');r.replaceChildren()
+           for(let [letter,s] of Object.entries({q:'Dame',r:'Tour',b:'Fou',n:'Cavalier'})){
+           let e=document.createElement('button');e.textContent=s;e.onclick=()=>{$('promo').close();move(u+letter)};r.append(e)}
+           $('promo').showModal()
+           }else move(u)
+           }else{sel=sel!==k&&b.board.get(k)?.color===b.turn?k:null;board()}
+          }
+          function move(u){
+           if(mode==='study'){
+           let x=fresh(g.n);for(let m of g.uci.slice(0,ply))action(x,x.turn,'move',m)
+           g=x
+           }
+           send(claim?'claim':'move',u);claim=false
+          }
+          function send(a,u){
+           if(mode==='online'){api(a,{id:g.id,ply:g.moves.length,u});return}
+           try{action(g,g.turn,a,u);ply=g.moves.length}catch(e){toast(e.message)}
+           render()
+          }
+          function render(){
+           let study=mode==='study',online=mode==='online',auth=!online||!!me
+           for(let k of ['local','online','study'])$(k).classList.toggle('on',mode===k)
+           show('login',online&&!me);show('offline',offline);show('auth',!offline)
+           show('setup',setup&&auth&&!(online&&net.q));show('netsettings',online);show('timing',!study);show('lobby',online&&me&&setup)
+           show('game',!setup);show('actions',!setup&&!study&&!g.result);show('analysis',study&&!setup)
+           txt('heading',study?'Étudier une position':'Créer une partie')
+           txt('start',online?'Publier le défi':study?'Analyser avec Stockfish':'Jouer à deux sur cet écran')
+           txt('tag','N° '+g.n);txt('rank',rank(g.n).replace(/[RNBQK]/g,x=>({R:'T',N:'C',B:'F',Q:'D',K:'R'})[x]).split('').join('  ·  '))
+           txt('status',setup?'':(ply===g.moves.length&&g.result)||((ply%2?'Noirs':'Blancs')+' au trait'+(load(g.fens[ply]).isCheck()?' · Échec !':'')+(ply<g.moves.length?' · Relecture':'')))
+           show('status',!setup)
+           txt('hint',study?'Évaluation du point de vue des Blancs. Reviens en arrière et joue une autre suite pour explorer une variante.':online?'Parties amicales. Un pseudo vide lance la recherche publique. Les défis compatibles sont appariés automatiquement.':'Sélectionne une pièce puis sa destination. La position 518 est celle des échecs classiques.')
+           txt('new',study?'Autre position':'Nouvelle partie');$('new').disabled=live()
+           txt('draw',g.offer?(mode==='local'||g.offer!==myColor()?'Accepter la nulle':'Nulle proposée'):'Nulle')
+           $('draw').disabled=live()&&g.offer===myColor()
+           txt('claim',g.claim?'Réclamer la nulle':claim?'Annuler':'Réclamer')
+           $('claim').disabled=live()&&myColor()!==g.turn
+           $('moves').replaceChildren()
+           g.moves.forEach((s,i)=>{
+           if(i%2===0){let l=document.createElement('span');l.textContent=(i/2+1)+'.';$('moves').append(l)}
+           let e=document.createElement('button');e.textContent=s;e.className=i+1===ply?'on':'';e.onclick=()=>go(i+1);$('moves').append(e)
+           })
+           let e=$('moves').querySelector('.on');if(e)$('moves').scrollTop=e.offsetTop-$('moves').offsetTop-52
+           $('prev').disabled=$('first').disabled=!ply;$('next').disabled=$('last').disabled=ply===g.moves.length
+           board();clocks();analyze()
+          }
+          function go(i){ply=i;sel=null;claim=false;render()}
+          function preview(n){if(!Number.isInteger(n)||n<0||n>959)return;g=fresh(n);$('num').value=n;go(0)}
+          function reset(){setup=true;flip=false;preview(g.n)}
+          click('flip',()=>{flip=!flip;board();clocks()})
+          click('first',()=>go(0));click('prev',()=>go(ply-1));click('next',()=>go(ply+1));click('last',()=>go(g.moves.length))
+          click('minus',()=>preview((g.n+959)%960));click('plus',()=>preview((g.n+1)%960));click('random',()=>preview(Math.floor(Math.random()*960)))
+          $('num').oninput=()=>{let n=$('num').valueAsNumber;if(Number.isInteger(n)&&n>=0&&n<960){g=fresh(n);go(0)}}
+          click('new',()=>{if(mode==='local'&&!g.result&&!confirm('Quitter la partie en cours ?'))return;if(mode==='online')hiddenGame=g.id;reset()})
+          click('resign',()=>{if(confirm('Abandonner la partie ?'))send('resign')})
+          click('draw',()=>send('draw'))
+          click('claim',()=>{if(g.claim)send('claim');else{claim=!claim;if(claim)toast('Joue le coup prévu pour réclamer une répétition ou les 50 coups.');render()}})
+          for(let [t,i,label] of [[1,0,'Bullet'],[3,2,'Blitz'],[5,0,'Blitz'],[10,0,'Rapide'],[15,10,'Rapide'],[0,0,'Sans limite']]){
+           let b=document.createElement('button');b.innerHTML=(t?t+' + '+i:'∞')+'<small>'+label+'</small>';b.className=t?'':'on'
+           b.onclick=()=>{$('minutes').value=t;$('inc').value=i;highlight();b.className='on'};$('quick').append(b)
+          }
+          function highlight(){for(let b of $('quick').children)b.className=''}
+          $('minutes').oninput=$('inc').oninput=highlight
+          click('start',()=>{
+           let t=$('minutes').valueAsNumber,inc=$('inc').valueAsNumber
+           if(!$('num').value||!$('num').checkValidity())return toast('Choisis un numéro de 0 à 959')
+           if(mode!=='study'&&(!Number.isInteger(t)||!Number.isInteger(inc)||t<0||t>180||inc<0||inc>60||!t&&inc))return toast('Vérifie la cadence. Sans limite = 0 + 0.')
+           if(mode==='online')return api('create',{pos:$('pick').value==='random'?-1:g.n,t,inc,side:$('side').value,friend:$('friend').value.trim()})
+           setup=false;g=mode==='study'?fresh(g.n):fresh(g.n,t,inc);go(0)
+          })
+          for(let tab of ['local','online','study'])click(tab,()=>{
+           if(tab===mode)return
+           if(live()||net.q||pending)return toast('Termine la partie ou annule la recherche avant de changer de mode.')
+           if(mode==='local')localGame={g,setup,ply,flip}
+           if(tab==='study'&&!setup){mode=tab;g=structuredClone(g);g.t=0;go(ply);return}
+           mode=tab
+           if(tab==='local'&&localGame){({g,setup,ply,flip}=localGame);go(ply)}
+           else if(tab==='study'){setup=false;go(0)}
+           else{reset();if(!offline)api('state')}
+          })
+          click('export',()=>{
+           let result=g.result.startsWith('Nulle')?'1/2-1/2':!g.result?'*':(g.result.includes('Blancs')!==g.result.includes('abandonnent')?'1-0':'0-1')
+           let tags={Event:'Cavalier 960',White:g.players?.[0]||'Blancs',Black:g.players?.[1]||'Noirs',Variant:'Chess960',SetUp:1,FEN:initial(g.n),Result:result}
+           let pgn=Object.entries(tags).map(([k,v])=>'['+k+' "'+v+'"]').join('\n')+'\n\n'+g.moves.map((s,i)=>(i%2?'':(i/2+1)+'. ')+s).join(' ')+' '+result
+           let a=document.createElement('a');a.href=URL.createObjectURL(new Blob([pgn],{type:'application/x-chess-pgn'}));a.download='Cavalier-'+g.n+'.pgn';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000)
+          })
+          const js=URL.createObjectURL(new Blob([WORKERDATA],{type:'text/javascript'}))
+          function analyze(){
+           worker?.terminate();worker=null
+           if(mode!=='study'||setup)return
+           const b=load(g.fens[ply])
+           if(b.isEnd()){txt('analysis','Position finale');return}
+           txt('analysis','Stockfish 17.1 Lite · Calcul…')
+           let w=worker=new Worker(js)
+           w.onerror=()=>{if(worker===w)txt('analysis','Moteur indisponible. Essaie Chrome ou Firefox.')}
+           w.onmessage=({data:s})=>{
+           if(w!==worker)return
+           if(s==='uciok'){for(let cmd of ['setoption name UCI_Chess960 value true','position fen '+initial(g.n)+' moves '+g.uci.slice(0,ply).join(' '),'go depth 16'])w.postMessage(cmd)}
+           let m=s.match(/depth (\d+).* score (cp|mate) (-?\d+).* pv (.+)/)
+           if(!m)return
+           let val=Number(m[3])*(b.turn==='white'?1:-1),line=[],x=b.clone()
+           for(let u of m[4].trim().split(' ').slice(0,8)){
+           let mv=parseUci(u);if(!mv||!x.isLegal(mv))break
+           line.push(san.makeSan(x,mv));x.play(mv)}
+           $('analysis').innerHTML='<small>Stockfish 17.1 Lite · Profondeur '+m[1]+'</small><b>'+(m[2]==='mate'?'Mat '+val:(val>0?'+':'')+(val/100).toFixed(2))+'</b> &nbsp; '+line.join(' ')
+           }
+           w.postMessage('uci')
+          }
+          async function api(a,data={}){
+           if(pending){if(a!=='state')setTimeout(()=>api(a,data),100);return}
+           pending=true
+           try{
+           let r=await fetch('/api',{method:'POST',headers:{'X-C960':'1'},body:JSON.stringify({a,...data}),signal:AbortSignal.timeout(6000)})
+           let z=await r.json()
+           if(z.error)return toast(z.error)
+           let changed=me!==(z.n||'')||!!net.q!==!!z.q
+           me=z.n||'';net=z
+           if(!me){if(!setup||changed)reset();return}
+           $('pass').value=''
+           if(z.g&&z.g.id!==hiddenGame&&(!z.q||!z.g.result)){
+           let x=z.g
+           let redraw=setup||x.id!==g.id||x.moves.length!==g.moves.length||x.result!==g.result||x.offer!==g.offer
+           if(setup||x.id!==g.id||ply===g.moves.length)ply=x.moves.length
+           x.stamp=Date.now();g=x
+           if(setup||redraw&&x.moves.length===0)flip=myColor()==='black'
+           setup=false
+           if(redraw){sel=null;render()}
+           }else if(changed)render()
+           txt('logout',me+' · Déconnexion')
+           $('waiting').replaceChildren();$('offers').replaceChildren()
+           const describe=q=>(q.t?q.t+' + '+q.inc:'∞')+' · '+(q.pos===-1?'Aléatoire':'N° '+q.pos)+' · '+(q.side==='any'?'Couleur libre':name(q.side))
+           if(z.q){let b=document.createElement('button');b.textContent='Annuler';b.onclick=()=>api('cancel');txt('waiting','En attente '+(z.q.friend?'de '+z.q.friend:'')+' · '+describe(z.q)+' ');$('waiting').append(b)}
+           txt('offers',z.list.length?'Défis disponibles':'Aucun défi disponible')
+           for(let q of z.list){let b=document.createElement('button');b.textContent='Rejoindre '+q.n+' · '+describe(q);b.onclick=()=>api('join',{k:q.n});$('offers').append(b)}
+           }catch(e){toast('Serveur inaccessible. Vérifie la connexion.')}finally{pending=false}
+          }
+          $('auth').onsubmit=e=>{e.preventDefault();api('login',{n:$('user').value,p:$('pass').value})}
+          click('register',()=>api('register',{n:$('user').value,p:$('pass').value}))
+          click('logout',()=>api('logout'))
+          setInterval(()=>{if(mode==='online'&&me&&!offline)api('state')},650)
+          render()
+          END960
+          cat > server.mjs <<'END960'
+          import http from 'node:http'
+          import {DatabaseSync} from 'node:sqlite'
+          import {randomBytes,scrypt,timingSafeEqual,randomInt,createHash} from 'node:crypto'
+          import {promisify} from 'node:util'
+          import {readFileSync} from 'node:fs'
+          import {fresh,action,clock} from './rules.mjs'
+          const html=readFileSync(new URL('./Cavalier960.html',import.meta.url)),db=new DatabaseSync('joueurs.sqlite'),id=()=>randomBytes(24).toString('hex'),hash=x=>createHash('sha256').update(x).digest('hex')
+          db.exec('CREATE TABLE IF NOT EXISTS users(n TEXT PRIMARY KEY COLLATE NOCASE,s TEXT,h BLOB); CREATE TABLE IF NOT EXISTS sessions(k TEXT PRIMARY KEY,n TEXT,e INTEGER); CREATE TABLE IF NOT EXISTS games(i TEXT PRIMARY KEY,g TEXT)')
+          const sql=q=>db.prepare(q),queue=new Map(),active=new Map(),limits=new Map()
+          function save(g){sql('INSERT OR REPLACE INTO games VALUES (?,?)').run(g.id,JSON.stringify(g))}
+          function fetchGame(i){let r=sql('SELECT g FROM games WHERE i=?').get(i);if(r)return JSON.parse(r.g)}
+          for(let {g} of sql('SELECT g FROM games ORDER BY rowid').all()){let x=JSON.parse(g);for(let n of x.players)active.set(n,x.id)}
+          function fail(s){throw Error(s)}
+          const safe=/^[A-Za-z0-9_-]{3,20}$/
+          function current(n){
+           let g=fetchGame(active.get(n)||'');if(!g)return null
+           if(!g.result){clock(g);if(g.result)save(g)}
+           return g
+          }
+          function lobby(n){
+           let q=queue.get(n)
+           if(q)q.seen=Date.now()
+           for(let [k,v] of queue)if(Date.now()-v.seen>45000)queue.delete(k)
+           return {n,q:queue.get(n),list:[...queue.values()].filter(x=>x.n!==n&&(!x.friend||x.friend===n.toLowerCase())),g:current(n)}
+          }
+          function join(n,k,side){
+           let q=queue.get(k)
+           if(!q||Date.now()-q.seen>45000||k===n||q.friend&&q.friend!==n.toLowerCase())fail('Défi indisponible')
+           let g=fresh(q.pos===-1?randomInt(960):q.pos,q.t,q.inc)
+           g.id=id();g.players=[k,n]
+           if(q.side==='black'||q.side==='any'&&(side==='white'||side==='any'&&randomInt(2)))g.players.reverse()
+           save(g);for(let p of g.players){queue.delete(p);active.set(p,g.id)}
+          }
+          async function request(req,res,b){
+           const a=b.a
+           if(a==='login'||a==='register'){
+           let ip=req.socket.remoteAddress,now=Date.now(),l=limits.get(ip)||[]
+           l=l.filter(x=>x>now-60000);if(l.length>=30)fail('Réessaie dans une minute')
+           l.push(now);limits.set(ip,l)
+           if(typeof b.n!=='string'||!safe.test(b.n)||typeof b.p!=='string'||b.p.length<8||b.p.length>128)fail('Pseudo de 3 à 20 caractères simples, mot de passe de 8 à 128 caractères')
+           let r=sql('SELECT * FROM users WHERE n=?').get(b.n),s=r?.s||id(),h=await promisify(scrypt)(b.p,s,64)
+           if(a==='register'){
+           if(!sql('INSERT OR IGNORE INTO users VALUES (?,?,?)').run(b.n,s,h).changes)fail('Pseudo déjà pris')
+           }else if(!r||!timingSafeEqual(h,r.h))fail('Identifiants incorrects')
+           let token=id(),n=r?.n||b.n
+           sql('INSERT INTO sessions VALUES (?,?,?)').run(hash(token),n,now+604800000)
+           res.setHeader('Set-Cookie','c960='+token+'; HttpOnly; SameSite=Strict; Path=/; Max-Age=604800'+(process.env.SECURE==='1'?'; Secure':''))
+           return lobby(n)
+           }
+           const token=hash(req.headers.cookie?.match(/(?:^|; *)c960=([a-f0-9]+)/)?.[1]||'')
+           let n=sql('SELECT n FROM sessions WHERE k=? AND e>?').get(token,Date.now())?.n
+           if(!n)return {guest:true}
+           if(a==='logout'){queue.delete(n);sql('DELETE FROM sessions WHERE k=?').run(token);return {guest:true}}
+           if(a==='cancel')queue.delete(n)
+           if(a==='join'||a==='create'){
+           let g=current(n);if(g&&!g.result)fail('Partie en cours')
+           if(a==='join')join(n,b.k,'any')
+           else{
+           let {t,inc,pos,side,friend}=b
+           if(![t,inc,pos].every(Number.isInteger)||t<0||t>180||inc<0||inc>60||pos< -1||pos>959||!['white','black','any'].includes(side)||typeof friend!=='string')fail('Paramètres invalides')
+           friend=friend.toLowerCase()
+           if(friend&&(!safe.test(friend)||friend===n.toLowerCase()||!sql('SELECT n FROM users WHERE n=?').get(friend)))fail('Pseudo adverse introuvable')
+           const match=[...queue.values()].find(q=>Date.now()-q.seen<45000&&q.n!==n&&!friend&&!q.friend&&q.t===t&&q.inc===inc&&q.pos===pos&&(q.side==='any'||side==='any'||side!==q.side))
+           if(match)join(n,match.n,side)
+           else queue.set(n,{n,t,inc,pos,side,friend,seen:Date.now()})
+           }}
+           if(['move','draw','claim','resign'].includes(a)){
+           let g=current(n)
+           if(!g||g.id!==b.id||g.moves.length!==b.ply)fail('Partie actualisée, réessaie')
+           action(g,g.players[0]===n?'white':'black',a,b.u);save(g)
+           }
+           return lobby(n)
+          }
+          http.createServer(async(req,res)=>{
+           res.setHeader('Cache-Control','no-store');res.setHeader('X-Frame-Options','DENY')
+           if(req.url==='/'&&req.method==='GET'){res.setHeader('Content-Type','text/html; charset=utf-8');return res.end(html)}
+           if(req.url!=='/api'||req.method!=='POST'||req.headers['x-c960']!=='1'||(req.headers.origin&&new URLSafe(req.headers.origin).host!==req.headers.host)){res.writeHead(403);return res.end()}
+           res.setHeader('Content-Type','application/json')
+           try{let s='';for await(let c of req){s+=c;if(s.length>4096)fail('Requête trop longue')}
+           res.end(JSON.stringify(await request(req,res,JSON.parse(s))))}
+           catch(e){res.end(JSON.stringify({error:e.code?'Erreur du serveur':e.message}))}
+          }).listen(Number(process.env.PORT||3000),process.env.HOST||'127.0.0.1',()=>console.log('Cavalier 960 prêt sur le port '+(process.env.PORT||3000)))
+          function URLSafe(x){try{return new URL(x)}catch{return {host:null}}}
+          END960
+          cat > build.mjs <<'END960'
+          import { mkdirSync as directory } from 'node:fs'
+          directory('Cavalier960',{recursive:true})
+          import {build} from 'esbuild'
+          import {readFileSync as read,writeFileSync as write} from 'node:fs'
+          const root='node_modules/stockfish/src/stockfish-17.1-lite-single-03e3232.'
+          let src=read('client.mjs','utf8').replace('WORKERDATA',()=>JSON.stringify(read(root+'js','utf8').replace('u=function(n){r={locateFile:',()=>`u=function(n){r={wasmBinary:Uint8Array.from(atob("${read(root+'wasm').toString('base64')}"),x=>x.charCodeAt(0)),locateFile:`)))
+          let out=await build({stdin:{contents:src,resolveDir:process.cwd()},bundle:true,write:false,format:'iife'})
+          write('Cavalier960/Cavalier960.html',read('page','utf8').replace('PIECES',()=>read('node_modules/@lichess-org/chessground/assets/chessground.cburnett.css','utf8')).replace('MAINJS',()=>out.outputFiles[0].text.replaceAll('</script','<\\/script')))
+          await build({entryPoints:['server.mjs'],bundle:true,platform:'node',format:'esm',outfile:'Cavalier960/serveur.mjs'})
+          import {mkdirSync,copyFileSync} from 'node:fs'
+          import {createHash} from 'node:crypto'
+          mkdirSync('dist',{recursive:true})
+          const html=read('Cavalier960/Cavalier960.html','utf8')
+           .replace('<title>',`<link rel="manifest" href="./manifest.webmanifest"><meta name="theme-color" content="#193e35"><link rel="apple-touch-icon" href="./180.png"><link rel="icon" href="./192.png"><title>`)
+           .replace('<button id="online">En ligne</button>','<button id="online" hidden>En ligne</button><button id="install">Installer</button>')
+           .replace('</section>',`<hr><small id="state">Préparation du mode hors ligne…</small><small>Jeu local · <a href="https://github.com/Paulo60650/Chess960">Sources et serveur multijoueur</a></small></section>`)
+           .replace('</main>',`</main><dialog id="help"><h2>Installer Cavalier 960</h2><p>Sur iPhone ou iPad, ouvre cette page dans Safari, touche Partager puis Sur l’écran d’accueil.</p><p>Sur Android ou ordinateur, ouvre le menu du navigateur et choisis Installer l’application ou Ajouter à l’écran d’accueil.</p><p>Attends la confirmation du mode hors connexion avant de couper Internet.</p><form method="dialog"><button class="primary">Fermer</button></form></dialog><script>${read('install.js','utf8')}</script>`)
+          write('dist/index.html',html)
+          copyFileSync('manifest.webmanifest','dist/manifest.webmanifest')
+          write('dist/sw.js',read('sw.js','utf8').replace('BUILDID',createHash('sha256').update(html+read('manifest.webmanifest')+read('icons.py')).digest('hex').slice(0,16)))
+          END960
+          cat > icons.py <<'END960'
+          from PIL import Image,ImageDraw
+          import cairosvg,re,base64,io
+          css=open('node_modules/@lichess-org/chessground/assets/chessground.cburnett.css').read()
+          svg=base64.b64decode(re.search(r'knight.white[^,]+,([A-Za-z0-9+/=]+)',css)[1])
+          for s,n in [(192,'192'),(512,'512'),(512,'mask'),(180,'180')]:
+           im=Image.new('RGB',(s,s),'#193e35')
+           d=ImageDraw.Draw(im)
+           w=int(s*(.65 if n=='mask' else .79))
+           p=Image.open(io.BytesIO(cairosvg.svg2png(bytestring=svg,output_width=w,output_height=w))).convert('RGBA')
+           im.paste(p,((s-w)//2,(s-w)//2),p)
+           d.ellipse((s*.68,s*.19,s*.78,s*.29),fill='#f2b365')
+           im.save('dist/'+n+'.png')
+          END960
+          cat > install.js <<'END960'
+          let promptInstall
+          const install=document.getElementById('install'),state=document.getElementById('state')
+          window.addEventListener('beforeinstallprompt',e=>{e.preventDefault();promptInstall=e})
+          window.addEventListener('appinstalled',()=>install.hidden=true)
+          install.onclick=async()=>{
+           if(promptInstall){let event=promptInstall;promptInstall=null;await event.prompt()}
+           else document.getElementById('help').showModal()
+          }
+          if(matchMedia('(display-mode:standalone)').matches||navigator.standalone)install.hidden=true
+          if('serviceWorker' in navigator){
+           navigator.serviceWorker.register('./sw.js').then(()=>navigator.serviceWorker.ready).then(()=>state.textContent='✓ Disponible hors connexion').catch(()=>state.textContent='Mode hors connexion indisponible')
+          }else state.textContent='Accès hors ligne indisponible'
+          END960
+          cat > manifest.webmanifest <<'END960'
+          {
+           "id":"./","name":"Cavalier 960","short_name":"Cavalier 960","lang":"fr",
+           "start_url":"./","scope":"./","display":"standalone","background_color":"#f4f3ec","theme_color":"#193e35",
+           "description":"Jouer à deux aux échecs 960 et analyser avec Stockfish hors ligne.",
+           "icons":[
+           {"src":"192.png","sizes":"192x192","type":"image/png"},
+           {"src":"512.png","sizes":"512x512","type":"image/png"},
+           {"src":"mask.png","sizes":"512x512","type":"image/png","purpose":"maskable"}]
+          }
+          END960
+          cat > sw.js <<'END960'
+          const version='cavalier960-BUILDID'
+          const assets=['index.html','manifest.webmanifest','192.png','512.png','mask.png','180.png']
+          self.addEventListener('install',e=>e.waitUntil(caches.open(version).then(c=>c.addAll(assets.map(x=>new Request(new URL(x,self.registration.scope),{cache:'reload'}))))))
+          self.addEventListener('activate',e=>e.waitUntil((async()=>{
+           for(const key of await caches.keys())if(key.startsWith('cavalier960-')&&key!==version)await caches.delete(key)
+           await self.clients.claim()
+          })()))
+          self.addEventListener('fetch',e=>{
+           if(e.request.method!=='GET'||!e.request.url.startsWith(self.registration.scope))return
+           const path=e.request.url.slice(self.registration.scope.length).split('?')[0]||'index.html'
+           if(assets.includes(path))e.respondWith(caches.open(version).then(c=>c.match(path)).then(r=>r||fetch(e.request)))
+          })
+          END960
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add .gitignore README.md package.json rules.mjs tests.mjs page client.mjs server.mjs build.mjs icons.py install.js manifest.webmanifest sw.js
+          git commit -m 'Ajouter Cavalier 960, sa PWA et son serveur de jeu'
+          git push origin HEAD:main
+      - id: head
+        run: echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+  build:
+    needs: source
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.source.outputs.revision }}
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: npm install --ignore-scripts && npm test && npm run build
+      - run: |
+          python3 -m venv .venv
+          .venv/bin/pip install pillow cairosvg
+          .venv/bin/python icons.py
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: dist
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.publish.outputs.page_url }}
+    steps:
+      - uses: actions/deploy-pages@v4
+        id: publish
