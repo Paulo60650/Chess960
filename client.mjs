@@ -2,6 +2,23 @@ import {fresh,load,name,action,clock,rank,initial} from './rules.mjs'
 import {makeSquare,parseUci,san} from 'chessops'
 const $=s=>document.getElementById(s),show=(s,v)=>$(s).hidden=!v,txt=(s,v)=>$(s).textContent=v,click=(s,f)=>$(s).onclick=f
 let mode='local',setup=true,g=fresh(518),ply=0,sel=null,flip=false,me='',net={},pending=false,claim=false,timer,worker,offline=location.protocol==='file:',localGame,hiddenGame=''
+const hosted=location.origin==='https://paulo60650.github.io'
+const endpoint=hosted?'https://cavalier960-paulo60650.onrender.com/api':'/api'
+let session=''
+if(hosted)try{session=sessionStorage.getItem('cavalier960.session')||''}catch{}
+const connection=document.createElement('small')
+connection.setAttribute('role','status')
+connection.style.cssText='margin:0 0 10px;color:#22674d'
+$('status').before(connection)
+if(hosted){
+ show('online',true)
+ const footer=$('state')?.nextElementSibling
+ if(footer)footer.firstChild.textContent='Cavalier 960 · '
+}
+function remember(v){
+ session=v
+ try{if(v)sessionStorage.setItem('cavalier960.session',v);else sessionStorage.removeItem('cavalier960.session')}catch{}
+}
 const live=()=>mode==='online'&&!setup&&!g.result,other=c=>c==='white'?'black':'white',myColor=()=>g.players?.[0]===me?'white':'black'
 function toast(s){txt('msg',s);show('msg',true);clearTimeout(timer);timer=setTimeout(()=>show('msg',false),3500)}
 function clocks(){
@@ -51,6 +68,7 @@ function send(a,u){
 function render(){
  let study=mode==='study',online=mode==='online',auth=!online||!!me
  for(let k of ['local','online','study'])$(k).classList.toggle('on',mode===k)
+ connection.hidden=!online||offline
  show('login',online&&!me);show('offline',offline);show('auth',!offline)
  show('setup',setup&&auth&&!(online&&net.q));show('netsettings',online);show('timing',!study);show('lobby',online&&me&&setup)
  show('game',!setup);show('actions',!setup&&!study&&!g.result);show('analysis',study&&!setup)
@@ -59,7 +77,7 @@ function render(){
  txt('tag','N° '+g.n);txt('rank',rank(g.n).replace(/[RNBQK]/g,x=>({R:'T',N:'C',B:'F',Q:'D',K:'R'})[x]).split('').join('  ·  '))
  txt('status',setup?'':(ply===g.moves.length&&g.result)||((ply%2?'Noirs':'Blancs')+' au trait'+(load(g.fens[ply]).isCheck()?' · Échec !':'')+(ply<g.moves.length?' · Relecture':'')))
  show('status',!setup)
- txt('hint',study?'Évaluation du point de vue des Blancs. Reviens en arrière et joue une autre suite pour explorer une variante.':online?'Parties amicales. Un pseudo vide lance la recherche publique. Les défis compatibles sont appariés automatiquement.':'Sélectionne une pièce puis sa destination. La position 518 est celle des échecs classiques.')
+ txt('hint',study?'Évaluation du point de vue des Blancs. Reviens en arrière et joue une autre suite pour explorer une variante.':online?'Entre le pseudo de ton ami pour un défi privé, ou laisse le champ vide pour une partie publique. Reste dans cet onglet pour recevoir les défis.':'Sélectionne une pièce puis sa destination. La position 518 est celle des échecs classiques.')
  txt('new',study?'Autre position':'Nouvelle partie');$('new').disabled=live()
  txt('draw',g.offer?(mode==='local'||g.offer!==myColor()?'Accepter la nulle':'Nulle proposée'):'Nulle')
  $('draw').disabled=live()&&g.offer===myColor()
@@ -99,8 +117,8 @@ click('start',()=>{
  setup=false;g=mode==='study'?fresh(g.n):fresh(g.n,t,inc);go(0)
 })
 for(let tab of ['local','online','study'])click(tab,()=>{
- if(tab===mode)return
- if(live()||net.q||pending)return toast('Termine la partie ou annule la recherche avant de changer de mode.')
+ if(tab===mode){if(tab==='online'&&!offline)api('state');return}
+ if(live()||net.q||pending&&pending!=='state')return toast('Termine la partie ou annule la recherche avant de changer de mode.')
  if(mode==='local')localGame={g,setup,ply,flip}
  if(tab==='study'&&!setup){mode=tab;g=structuredClone(g);g.t=0;go(ply);return}
  mode=tab
@@ -138,10 +156,19 @@ function analyze(){
 }
 async function api(a,data={}){
  if(pending){if(a!=='state')setTimeout(()=>api(a,data),100);return}
- pending=true
+ pending=a
+ let wait=setTimeout(()=>{connection.textContent='Démarrage du serveur gratuit… Cela peut prendre une minute.'},2000)
+ if(!me)connection.textContent=a==='register'?'Création du compte…':'Connexion au serveur…'
  try{
- let r=await fetch('/api',{method:'POST',headers:{'X-C960':'1'},body:JSON.stringify({a,...data}),signal:AbortSignal.timeout(6000)})
+ const headers={'X-C960':'1','Content-Type':'application/json'}
+ if(hosted&&session)headers.Authorization='Bearer '+session
+ const r=await fetch(endpoint,{method:'POST',headers,body:JSON.stringify({a,...data}),signal:AbortSignal.timeout(90000),referrerPolicy:'no-referrer'})
+ if(!r.ok)throw Error()
  let z=await r.json()
+ if(mode!=='online')return
+ if(hosted&&z.session){remember(z.session);delete z.session}
+ if(hosted&&z.guest)remember('')
+ connection.textContent=z.n?'● Connecté · '+z.n:'● Serveur disponible · Choisis un pseudo unique et un mot de passe dédié.'
  if(z.error)return toast(z.error)
  let changed=me!==(z.n||'')||!!net.q!==!!z.q
  me=z.n||'';net=z
@@ -152,7 +179,7 @@ async function api(a,data={}){
  let redraw=setup||x.id!==g.id||x.moves.length!==g.moves.length||x.result!==g.result||x.offer!==g.offer
  if(setup||x.id!==g.id||ply===g.moves.length)ply=x.moves.length
  x.stamp=Date.now();g=x
- if(setup||redraw&&x.moves.length===0)flip=myColor()==='black'
+ if(setup)flip=myColor()==='black'
  setup=false
  if(redraw){sel=null;render()}
  }else if(changed)render()
@@ -162,10 +189,15 @@ async function api(a,data={}){
  if(z.q){let b=document.createElement('button');b.textContent='Annuler';b.onclick=()=>api('cancel');txt('waiting','En attente '+(z.q.friend?'de '+z.q.friend:'')+' · '+describe(z.q)+' ');$('waiting').append(b)}
  txt('offers',z.list.length?'Défis disponibles':'Aucun défi disponible')
  for(let q of z.list){let b=document.createElement('button');b.textContent='Rejoindre '+q.n+' · '+describe(q);b.onclick=()=>api('join',{k:q.n});$('offers').append(b)}
- }catch(e){toast('Serveur inaccessible. Vérifie la connexion.')}finally{pending=false}
+ }catch(e){connection.textContent='Connexion interrompue. Touche En ligne pour réessayer.'}finally{clearTimeout(wait);pending=false}
 }
 $('auth').onsubmit=e=>{e.preventDefault();api('login',{n:$('user').value,p:$('pass').value})}
 click('register',()=>api('register',{n:$('user').value,p:$('pass').value}))
 click('logout',()=>api('logout'))
-setInterval(()=>{if(mode==='online'&&me&&!offline)api('state')},650)
+async function refresh(){
+ if(mode==='online'&&me&&!offline&&!document.hidden)await api('state')
+ setTimeout(refresh,live()?850:3500)
+}
+document.addEventListener('visibilitychange',()=>{if(!document.hidden&&mode==='online'&&!offline)api('state')})
+refresh()
 render()
