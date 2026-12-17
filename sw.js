@@ -1,6 +1,10 @@
-const version='cavalier960-BUILDID'
+const version='cavalier960-v2-BUILDID'
 const assets=['index.html','manifest.webmanifest','192.png','512.png','mask.png','180.png']
-self.addEventListener('install',e=>e.waitUntil(caches.open(version).then(c=>c.addAll(assets.map(x=>new Request(new URL(x,self.registration.scope),{cache:'reload'}))))))
+self.addEventListener('install',e=>e.waitUntil((async()=>{
+ const cache=await caches.open(version)
+ await cache.addAll(assets.map(x=>new Request(new URL(x,self.registration.scope),{cache:'reload'})))
+ await self.skipWaiting()
+})()))
 self.addEventListener('activate',e=>e.waitUntil((async()=>{
  for(const key of await caches.keys())if(key.startsWith('cavalier960-')&&key!==version)await caches.delete(key)
  await self.clients.claim()
