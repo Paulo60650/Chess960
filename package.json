@@ -1,0 +1,5 @@
+{
+  "name":"cavalier960","private":true,"license":"GPL-3.0-only","type":"module",
+  "scripts":{"build":"node build.mjs","test":"node tests.mjs","start":"node Cavalier960/serveur.mjs"},
+  "dependencies":{"@lichess-org/chessground":"10.5.0","chessops":"0.15.2","stockfish":"17.1.0","esbuild":"0.28.2"}
+}

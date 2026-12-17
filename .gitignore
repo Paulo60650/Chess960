@@ -1,0 +1,5 @@
+node_modules/
+Cavalier960/
+dist/
+*.sqlite*
+.env*

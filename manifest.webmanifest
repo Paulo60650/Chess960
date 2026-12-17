@@ -1,0 +1,9 @@
+{
+ "id":"./","name":"Cavalier 960","short_name":"Cavalier 960","lang":"fr",
+ "start_url":"./","scope":"./","display":"standalone","background_color":"#f4f3ec","theme_color":"#193e35",
+ "description":"Jouer à deux aux échecs 960 et analyser avec Stockfish hors ligne.",
+ "icons":[
+ {"src":"192.png","sizes":"192x192","type":"image/png"},
+ {"src":"512.png","sizes":"512x512","type":"image/png"},
+ {"src":"mask.png","sizes":"512x512","type":"image/png","purpose":"maskable"}]
+}

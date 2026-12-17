@@ -1,0 +1,54 @@
+<!doctype html><html lang="fr"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Cavalier 960</title>
+<style>
+PIECES
+[hidden]{display:none!important}*{box-sizing:border-box}body{margin:0;background:#f4f3ec;color:#193e35;font:15px system-ui,sans-serif}
+header,main{max-width:1070px;margin:auto;padding:0 20px}header,.row,.player,nav{display:flex;align-items:center;gap:8px}header,.player{justify-content:space-between}header{height:78px}h1{font:bold 28px Georgia;letter-spacing:-1px;margin:0}h1 b{color:#ae5d32}h2{font: bold 25px Georgia;margin:6px 0 15px}main{display:grid;grid-template-columns:minmax(0,1.58fr) minmax(340px,1fr);gap:28px;align-items:start}
+button,input,select{font:inherit;border:1px solid #d6ddd4;border-radius:9px;color:inherit;background:white;min-width:0;padding:10px;font-weight:550}button{cursor:pointer;touch-action:manipulation}button:hover{background:#e8efe6}button:disabled{opacity:.42;cursor:default}
+.primary,button.on{background:#165641;color:white;border-color:#165641}.primary:hover{background:#23694f}.primary{width:100%;padding:14px}
+#board{display:grid;grid-template-columns:repeat(8,1fr);aspect-ratio:1;border-radius:9px;overflow:hidden;box-shadow:0 5px 16px #16332418}
+.sq{position:relative;padding:0;border:0;border-radius:0;background:#f6e8cb;display:grid;place-items:center;aspect-ratio:1}
+.sq.dark{background:#77a28c}.sq:hover{box-shadow:inset 0 0 0 3px #a2704155}
+.sq.last{background:#e9df87}.sq.dark.last{background:#b8c866}.sq.sel{background:#efb05d}.sq.check{background:#e27867}
+piece{display:block;width:87%;height:87%;background-size:contain;background-repeat:no-repeat;pointer-events:none}
+.sq i{position:absolute;font:600 clamp(9px,1vw,12px) system-ui;color:#48745e;left:3px;top:1px}.dark i{color:#fff}.sq i.file{inset:auto 3px 1px auto}
+.dest:after{content:'';position:absolute;width:29%;height:29%;border-radius:100%;background:#123d3566}
+.take:after{width:85%;height:85%;background:none;border:4px solid #18573f88}.castle:after{border-color:#f59b27}
+.player{height:49px;font-weight:650}.clock{font:bold 21px monospace;background:#e2e5dc;padding:6px 13px;border-radius:7px}.active{background:#193e35;color:white}
+aside{background:white;border-radius:18px;border:1px solid #e0e3db;overflow:hidden;box-shadow:0 8px 24px #26362b06}
+nav{padding:6px;background:#e5e9e1;gap:3px}nav button{flex:1;background:none;border:0;padding:12px 3px;font-size:14px}nav button.on{background:white;color:#174e3c;box-shadow:0 2px 6px #0001}
+section{padding:20px}label,small,.hint{display:block;color:#63786d;font-size:13px;line-height:1.55}label{margin:14px 0 6px;font-weight:600}input,select{width:100%}.row>*{flex:1}.row{margin:8px 0}.row .fit{flex:0 0 auto}.hint{margin:12px 0}#status{font-weight:650;font-size:16px;margin-bottom:12px}
+#moves{max-height:132px;overflow:auto;display:grid;grid-template-columns:1fr 2fr 2fr;align-items:center;background:#f5f6f1;border-radius:9px}
+#moves button{background:transparent;border:0;text-align:left;padding:6px}#moves button.on{background:#dceade;color:#154635}#moves span{text-align:center;color:#829187}
+#analysis{background:#ecf3eb;padding:14px;border-radius:10px;margin:12px 0;line-height:1.65}#analysis b{font-size:20px}hr{border:0;border-top:1px solid #e5e8e2;margin:16px 0}#msg{position:fixed;bottom:15px;left:50%;transform:translateX(-50%);background:#193e35;color:white;padding:13px;border-radius:10px;z-index:5;width:max-content;max-width:94%}dialog{border:none;border-radius:16px;color:inherit;max-width:94vw}dialog::backdrop{background:#0b241e77}#quick{display:grid;grid-template-columns:repeat(3,1fr);gap:6px}#quick button{font-size:17px;padding:8px}#quick .on small{color:#d5eadf}details{font-size:13px;line-height:1.6;margin:13px 0}summary{cursor:pointer;font-weight:650}#tag{background:#e6e9df;border-radius:30px;padding:7px 12px;font-size:13px;font-weight:bold}
+@media(max-width:770px){main{grid-template-columns:1fr;gap:10px;max-width:580px}header,main{padding:0 10px}header{height:57px}h1{font-size:23px}.player{height:38px}.clock{font-size:17px;padding:4px 10px}section{padding:14px}aside{margin-bottom:20px}#flip{font-size:0}#flip:after{content:'↻';font-size:17px}}
+</style>
+<header><h1>♞ Cavalier <b>960</b></h1><div class="row"><span id="tag" class="fit"></span><button id="flip" class="fit" title="Retourner l’échiquier">↻ Retourner</button></div></header>
+<main><div><div class="player" id="top"></div><div id="board" class="cg-wrap"></div><div class="player" id="bottom"></div></div>
+<aside><nav><button id="local">Jouer</button><button id="online">En ligne</button><button id="study">Analyse</button></nav>
+<section>
+<div id="status"></div>
+<div id="game">
+<div id="moves"></div>
+<div class="row"><button id="first">|‹</button><button id="prev">‹</button><button id="next">›</button><button id="last">›|</button></div>
+<div id="analysis" hidden></div>
+<div class="row" id="actions"><button id="draw">Nulle</button><button id="claim">Réclamer</button><button id="resign">Abandon</button></div>
+<div class="row"><button id="export">PGN ↓</button><button id="new">Nouvelle partie</button></div>
+</div>
+<div id="login" hidden><h2>Mon compte</h2><p id="offline" class="hint" hidden>Pour jouer en ligne, ouvre l’adresse du serveur Cavalier 960 dans ton navigateur. Le guide du dossier ZIP explique comment le lancer.</p>
+<form id="auth"><input id="user" autocomplete="username" placeholder="Pseudo" required minlength="3" maxlength="20"><div class="row"><input type="password" id="pass" autocomplete="current-password" placeholder="Mot de passe · 8 caractères min." required minlength="8"></div><div class="row"><button class="primary">Connexion</button><button type="button" id="register">Créer un compte</button></div></form></div>
+<div id="setup">
+<h2 id="heading">Créer une partie</h2>
+<div id="position"><label>Position de départ · 0 à 959</label>
+<div class="row"><button id="minus" class="fit">−</button><input id="num" type="number" min="0" max="959" value="518" aria-label="Numéro de position"><button id="plus" class="fit">+</button><button id="random" class="fit">⚄ Hasard</button></div>
+<small id="rank"></small></div>
+<div id="netsettings" hidden><label>Appariement</label><select id="pick"><option value="random">Position tirée à la rencontre</option><option value="chosen">Position affichée</option></select><div class="row"><input id="friend" placeholder="Pseudo adverse ou laisser vide" maxlength="20"></div><select id="side"><option value="any">Couleur au hasard</option><option value="white">Blancs</option><option value="black">Noirs</option></select></div>
+<div id="timing"><label>Cadence</label><div id="quick"></div>
+<div class="row"><label>Minutes<input id="minutes" type="number" min="0" max="180" value="0"></label><label>Ajout (s)<input id="inc" type="number" min="0" max="60" value="0"></label></div></div>
+<button class="primary" id="start">Jouer à deux sur cet écran</button>
+</div>
+<div id="lobby" hidden><div id="waiting"></div><div id="offers"></div><div class="row"><button id="logout"></button></div></div>
+<details><summary>Comment roquer en Chess960 ?</summary>Sélectionne ton roi, puis la tour entourée en orange. Pour O-O, le roi termine en g et la tour en f. Pour O-O-O, ils terminent en c et d. Il arrive qu’une pièce reste sur place ou que les deux échangent leurs cases. Le roi ne peut pas être en échec, traverser une case attaquée ou finir en échec.</details>
+<small id="hint">Sélectionne une pièce puis sa destination. La position 518 est celle des échecs classiques.</small>
+</section></aside></main>
+<dialog id="promo"><h2>Promotion</h2><div class="row"></div></dialog><div id="msg" hidden></div>
+<script>MAINJS</script></html>
