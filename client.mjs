@@ -201,3 +201,6 @@ async function refresh(){
 document.addEventListener('visibilitychange',()=>{if(!document.hidden&&mode==='online'&&!offline)api('state')})
 refresh()
 render()
+
+import {appearance} from "./appearance.mjs"
+appearance()
