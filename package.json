@@ -11,8 +11,9 @@
   "dependencies": {
     "@lichess-org/chessground": "10.5.0",
     "chessops": "0.15.2",
-    "stockfish": "17.1.0",
     "esbuild": "0.28.2",
+    "onnxruntime-web": "1.22.0",
+    "stockfish": "17.1.0",
     "three": "0.180.0"
   }
 }
