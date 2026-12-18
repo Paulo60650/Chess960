@@ -438,7 +438,7 @@ export function studio(state,ops){
  const resumeButton=btn($('landing'),'Reprendre la partie',resume)
  resumeButton.id='resume32';resumeButton.hidden=!storage('unfinished',null)
  pad.before(resumeButton)
- const home=add($('landing'),'nav',null);home.id='home32'
+ const home=add($('landing'),'div',null);home.id='home32';home.setAttribute('role','navigation')
  home.setAttribute('aria-label','Autres activités')
  function section(label,path){
  const group=add(home,'details',null)
