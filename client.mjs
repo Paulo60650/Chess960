@@ -15,6 +15,7 @@ const accountKey='cavalier960.session'
 let session='',paintAccount
 if(hosted){try{session=sessionStorage.getItem(accountKey)||''}catch{}
  if(!session)try{session=localStorage.getItem(accountKey)||''}catch{}}
+let preEnabled=true,haptics=false,lastFeedback=''
 const connection=document.createElement('small')
 connection.setAttribute('role','status')
 connection.style.cssText='margin:0 0 10px;color:#22674d'
@@ -188,6 +189,7 @@ function board(){
 function choose(k,b){
  if(mode!=='study'&&g.startAt>Date.now())return
  if(setup){if(mode==='local')toast('Lance la partie ou ouvre Analyse');return}
+ if(!preEnabled&&(botTurn()||live()&&myColor()!==g.turn))return
  if(club?.before(k))return
  if(botTurn())return
  if(mode!=='study'&&(g.result||ply!==g.moves.length||live()&&myColor()!==g.turn))return
@@ -242,7 +244,7 @@ function render(){
  })
  let e=$('moves').querySelector('.on');if(e)$('moves').scrollTop=e.offsetTop-$('moves').offsetTop-52
  $('prev').disabled=$('first').disabled=!ply;$('next').disabled=$('last').disabled=ply===g.moves.length
- board();clocks();analyze();school.sync();hub.sync();app32?.render();updateMaia()
+ board();clocks();feedback34();analyze();school.sync();hub.sync();app32?.render();updateMaia()
 }
 function go(i){ply=i;sel=null;claim=false;render()}
 function preview(n){if(!Number.isInteger(n)||n<0||n>959)return;g=fresh(n);$('num').value=n;go(0)}
@@ -314,12 +316,18 @@ function analyze(){
  for(let u of m[4].trim().split(' ').slice(0,8)){
  let mv=parseUci(u);if(!mv||!x.isLegal(mv))break
  line.push(san.makeSan(x,mv));x.play(mv)}
- hub.evaluate(m[2]==='mate'?Math.sign(val)*10000:val,m[2]==='mate'?'Mat '+val:(val>0?'+':'')+(val/100).toFixed(2))
+ hub.evaluate(m[2]==='mate'?Math.sign(val)*10000:val,m[2]==='mate'?'· mat en '+Math.abs(val):(val>0?'+':'')+(val/100).toFixed(2))
  $('analysis').innerHTML='<small>Stockfish 17.1 Lite · Profondeur '+m[1]+'</small><b>'+(m[2]==='mate'?'Mat '+val:(val>0?'+':'')+(val/100).toFixed(2))+'</b> &nbsp; '+line.join(' ')
  }
  w.postMessage('uci')
 }
+function rematch34(list){
+ const rival=g.players?.find(p=>p!==me)
+ return rival&&list?.find(q=>q.n===rival&&q.friend===me.toLowerCase()&&q.pos===g.n&&q.t===g.t&&q.inc===g.inc&&q.rated===!!g.rated&&q.side===myColor()&&!q.open&&!q.mirror&&!q.daily&&q.prep===(g.prep||0))
+}
+let failures=0
 async function api(a,data={}){
+ if(hosted&&!navigator.onLine){connection.textContent='Hors connexion · reprise au retour du réseau';if(a!=='state')toast('Hors connexion. Action non envoyée.');return}
  if(pending){if(a!=='state')setTimeout(()=>api(a,data),100);return}
  pending=a
  const sent=performance.now()
@@ -328,9 +336,9 @@ async function api(a,data={}){
  try{
  const headers={'X-C960':'1','Content-Type':'application/json'}
  if(hosted&&session)headers.Authorization='Bearer '+session
- const r=await fetch(endpoint,{method:'POST',headers,body:JSON.stringify({a,...data,visible:club?.present()}),signal:AbortSignal.timeout(90000),referrerPolicy:'no-referrer'})
+ const r=await fetch(endpoint,{method:'POST',headers,body:JSON.stringify({a,...data,visible:club?.present()}),signal:AbortSignal.timeout(a==='state'&&live()?8000:90000),referrerPolicy:'no-referrer'})
  if(!r.ok)throw Error()
- let z=await r.json();app32?.ping(performance.now()-sent)
+ let z=await r.json();if(z.error==='Service temporairement indisponible')throw Error();failures=0;app32?.ping(performance.now()-sent)
  if(mode!=='online')return
  if(hosted&&z.session){remember(z.session);delete z.session}
  if(z.guest){hiddenGame='';if(hosted)remember('')}
@@ -353,26 +361,29 @@ async function api(a,data={}){
  txt('logout',me+' · Déconnexion')
  $('waiting').replaceChildren();$('offers').replaceChildren()
  const describe=q=>(q.daily?'Défi mondial · ':'')+(q.mirror?'Fischer × '+(q.rounds||2)+' · ':'')+(q.open?'Spectateurs · ':'')+(q.prep?q.prep+' s de préparation · ':'')+(q.rated?'Classée':'Amicale')+' · '+(q.t?q.t+' + '+q.inc:'∞')+' · '+(q.pos===-1?'Aléatoire':'N° '+q.pos)+' · '+(q.side==='any'?'Couleur libre':name(q.side))
+ const invitation=g.result&&rematch34(z.list)
+ if(invitation&&!setup)txt('again','Accepter la revanche'+(invitation.rated?' classée':''))
+ else if(!setup&&g.result)txt('again','Proposer la revanche')
  if(z.q){let b=document.createElement('button');b.textContent='Annuler';b.onclick=()=>api('cancel');txt('waiting','En attente '+(z.q.friend?'de '+z.q.friend:'')+' · '+describe(z.q)+' ');$('waiting').append(b)}
  txt('offers',z.list.length?'Défis disponibles':'Aucun défi disponible')
  for(let q of z.list){let b=document.createElement('button');b.textContent='Rejoindre '+q.n+' · '+describe(q);b.onclick=()=>api('join',{k:q.n,rated:!!q.rated,key:q.key});$('offers').append(b)}
- }catch(e){app32?.ping(null);connection.textContent='Connexion interrompue. Reconnexion automatique…'}finally{clearTimeout(wait);pending=false}
+ }catch(e){failures++;if(a!=='state')toast('Envoi incertain. Vérifie la position après reconnexion.');app32?.ping(null);connection.textContent='Connexion interrompue. Reconnexion automatique…'}finally{clearTimeout(wait);pending=false}
 }
 $('auth').onsubmit=e=>{e.preventDefault();api('login',{n:$('user').value,p:$('pass').value})}
 click('register',()=>api('register',{n:$('user').value,p:$('pass').value}))
 click('logout',()=>api('logout'))
 async function refresh(){
  if(mode==='online'&&(me||session)&&!offline&&(!document.hidden||live()||net.q||document.getElementById('alerts')?.textContent==='Alertes activées'))await api('state')
- setTimeout(refresh,live()?850:3500)
+ setTimeout(refresh,failures?Math.min(live()?5000:15000,900*2**Math.min(5,failures)):live()?850:3500)
 }
 document.addEventListener('visibilitychange',()=>{if(!document.hidden&&mode==='online'&&!offline)api('state')})
 import {appearance} from "./appearance.mjs"
 function gameId(){return crypto.randomUUID?.()||Date.now()+'-'+Math.random()}
 appearance()
-club=createClub(()=>({mode,setup,g,ply,flip,me,session,net,hosted,endpoint,live:live(),busy:loading||pending&&pending!=='state'}),{
+club=createClub(()=>({mode,setup,g,ply,flip,me,session,net,hosted,endpoint,live:live(),busy:loading||pending&&pending!=='state'||!preEnabled&&(botTurn()||live()&&myColor()!==g.turn)}),{
  toast,
  drag(a,b){sel=a;choose(b,load(g.fens[ply]))},
- premove(u){claim=false;move(u)},
+ premove(u){if(preEnabled){claim=false;move(u)}},
  review(v){
  if(mode==='local')localGame={g,setup,ply,flip}
  mode='study';setup=false;g=structuredClone(v);g.t=0;flip=!!(me&&g.players?.[1]===me);go(0)
@@ -380,8 +391,10 @@ club=createClub(()=>({mode,setup,g,ply,flip,me,session,net,hosted,endpoint,live:
  again(){
  if(!g.result||setup)return
  if(mode==='online'){
- if(g.rated&&!confirm('Proposer une revanche classée avec les couleurs inversées ?'))return
- const conf={pos:g.n,t:g.t,inc:g.inc,friend:g.players.find(n=>n!==me),side:other(myColor()),rated:!!g.rated}
+ const invite=rematch34(net.list)
+ if(g.rated&&!confirm((invite?'Accepter':'Proposer')+' une revanche classée avec les couleurs inversées ?'))return
+ if(invite)return api('join',{k:invite.n,key:invite.key,rated:!!invite.rated})
+ const conf={pos:g.n,t:g.t,inc:g.inc,prep:g.prep||0,friend:g.players.find(n=>n!==me),side:other(myColor()),rated:!!g.rated}
  hiddenGame=g.id;reset();api('create',conf);return
  }
  const prev=g
@@ -423,8 +436,62 @@ app32=studio(()=>({g,mode,setup,js,me,session,endpoint,hosted,ply,flip,live:live
  deleted(){remember('')},
  login(v){if(v.session){remember(v.session,$('stay960').checked);location.reload()}}
 })
+installPlayOptions()
 refresh()
 render()
+import {attacks} from 'chessops'
+function threats34(b){
+ const hits=[]
+ for(const [a,p] of b.board)if(p.color!==b.turn){
+ for(const z of attacks(p,a,b.board.occupied).intersect(b.board[b.turn]))hits.push([a,z])
+ }
+ return hits
+}
+function drawArrows34(grid,hits,flip){
+ const center=k=>{const i=flip?k^7:k^56;return [10*(i%8)+5,10*(i>>3)+5]}
+ const svg=document.createElementNS('http://www.w3.org/2000/svg','svg')
+ svg.setAttribute('viewBox','0 0 80 80');svg.setAttribute('aria-hidden','true')
+ svg.style.cssText='position:absolute;inset:0;width:100%;height:100%;pointer-events:none;z-index:5'
+ for(const [a,z] of hits){
+ const [x,y]=center(a),[u,v]=center(z),l=Math.hypot(u-x,v-y),dx=(u-x)/l,dy=(v-y)/l
+ const path=document.createElementNS(svg.namespaceURI,'path')
+ path.setAttribute('d','M'+(x+2*dx)+' '+(y+2*dy)+'L'+(u-2*dx)+' '+(v-2*dy)+'m'+(-2*dx+1.5*dy)+' '+(-2*dy-1.5*dx)+'L'+(u-2*dx)+' '+(v-2*dy)+'l'+(-2*dx-1.5*dy)+' '+(-2*dy+1.5*dx))
+ path.setAttribute('style','fill:none;stroke:#e32924;stroke-width:1.05;stroke-linecap:round;stroke-linejoin:round;filter:drop-shadow(0 0 .22px white)')
+ svg.append(path)
+ }
+ grid.style.position='relative';grid.append(svg)
+}
+function installPlayOptions(){
+ const prefs=$('choices')
+ const option=(key,label,initial,change)=>{
+ const wrap=document.createElement('label'),input=document.createElement('input')
+ input.type='checkbox';input.checked=initial;input.style.width='auto'
+ try{const val=localStorage.getItem(key);if(val!==null)input.checked=val==='true'}catch{}
+ change(input.checked)
+ input.onchange=()=>{change(input.checked);try{localStorage.setItem(key,String(input.checked))}catch{}}
+ wrap.append(input,' '+label);prefs.before(wrap)
+ }
+ option('c960.pre34','Précoups · promotion en dame',true,v=>{preEnabled=v;if(!v)$('preNote').click()})
+ if(navigator.vibrate)option('c960.haptic34','Vibrations en partie',false,v=>{haptics=v})
+ const res=$('resume32')
+ try{
+ const saved=JSON.parse(localStorage.getItem('c960.unfinished'))
+ if(saved?.g&&!res.hidden)res.textContent='Reprendre · '+(saved.g.bot?saved.g.fish?'Stockfish':'Maia':'À deux')+' · N° '+saved.g.n+' · '+Math.ceil(saved.g.moves.length/2)+' coups'
+ }catch{}
+ // Periodic checkpoint for mobile processes that never receive pagehide.
+ setInterval(()=>{if(!document.hidden&&mode==='local'&&!setup&&!g.result&&g.t)app32.save()},5000)
+}
+function feedback34(){
+ if(setup||mode==='study'){lastFeedback='';return}
+ const id=g.id||g.localId
+ const key=[id,g.moves.length,g.result].join('|')
+ if(lastFeedback!==key&&lastFeedback.startsWith(id+'|')&&haptics&&!document.hidden&&ply===g.moves.length){
+ try{navigator.vibrate(g.result?[60,70,100]:/[+#]/.test(g.moves.at(-1))?[35,40,35]:g.moves.at(-1)?.includes('x')?42:16)}catch{}
+ }
+ lastFeedback=key
+ txt('again',mode==='online'?'Proposer la revanche':'Revanche · inverser les couleurs')
+}
+
 function academy(){
  const style=document.createElement('style')
  style.textContent=`
@@ -521,7 +588,8 @@ function academy(){
  }
  function boardView(b,act,flip=false,show=[]){
  const grid=el('div',null,'cg-wrap');grid.id='labBoard'
- let from=null
+ let from=null,arrows=false
+ const perspective=b.turn
  function draw(){
  grid.replaceChildren()
  for(let i=0;i<64;i++){
@@ -538,6 +606,20 @@ function academy(){
  if(i%8===0)el('i',sq[1],'',cell)
  if(i>=56)el('i',sq[0],'file',cell)
  }
+ }
+ if(act&&show.length===0&&tab!==1){
+ const toggle=btn('Voir les menaces',()=>{
+ arrows=!arrows;toggle.textContent=arrows?'Masquer les menaces':'Voir les menaces'
+ toggle.setAttribute('aria-pressed',String(arrows));draw()
+ })
+ const info=small('')
+ const redraw=draw
+ draw=()=>{redraw();info.textContent=''
+ if(arrows&&b.turn===perspective){
+ const hits=threats34(b)
+ info.textContent=hits.length?'Attaques adverses · '+hits.map(([a,z])=>makeSquare(a)+' → '+makeSquare(z)).join(' · '):'Aucune pièce attaquée.'
+ drawArrows34(grid,hits,flip)
+ }}
  }
  draw();return grid
  }
@@ -650,13 +732,18 @@ function academy(){
  const msg=el('div','Sélectionne la pièce puis sa destination. Pour roquer, touche le roi puis la tour.','panel')
  const row=strip()
  btn('Indice',()=>{if(!solved)msg.textContent='Départ en '+makeSquare(target.from)},row)
- btn('Solution',()=>{if(!solved){solved=true;msg.textContent=q.line;for(const k of [target.from,target.to])grid.children[b.turn==='black'?k^7:k^56].classList.add('answer')}},row)
+ btn('Solution',()=>{if(!solved){solved=true;msg.textContent=q.line;marks.push(target.from,target.to);for(const k of marks)grid.children[b.turn==='black'?k^7:k^56].classList.add('answer')}},row)
  btn('Suivant',next,row,'hot')
  }
  let pi=0
  function puzzles(){
  el('h2','Mes puzzles')
- if(!pool.length){note('Les imprécisions, erreurs et gaffes de tes parties analysées deviennent des exercices ici. Ouvre une partie terminée dans Historique, puis choisis Bilan Stockfish.');return}
+ if(!pool.length){
+ note('Exercice découverte · Le cavalier noir attaque la dame. Trouve le mat en un coup.')
+ puzzleCard({fen:'6k1/5ppp/8/8/2n5/8/3Q1PPP/4R1K1 w - - 0 1',u:'e1e8',line:'Te8# · Les trois pions bloquent le roi.'},()=>open(1))
+ small('Analyse tes parties terminées pour créer tes propres puzzles.')
+ return
+ }
  pi%=pool.length
  const q=pool[pi]
  small(pool.filter(p=>p.solved).length+' résolus sur '+pool.length+' · Exercice '+(pi+1)+' · Position '+q.n)
@@ -780,7 +867,7 @@ function academy(){
  },true)
  $('new').addEventListener('click',()=>{match=null})
  $('start').addEventListener('click',()=>{match=null})
- document.querySelectorAll('details summary').forEach(e=>{if(e.textContent.includes('V2.1'))e.textContent='Commandes de jeu · V3.2'})
+ document.querySelectorAll('details summary').forEach(e=>{if(e.textContent.includes('V2.1'))e.textContent='Commandes de jeu · V3.4'})
  return {sync,open}
 }
 function createHub(){
@@ -836,9 +923,15 @@ function createHub(){
  #messages{overflow:auto;max-height:140px;font-size:14px;overflow-wrap:anywhere;line-height:1.5}
  #chat{border-top:1px solid var(--line);margin-top:12px;padding-top:8px}
  #chat input{flex:4}
- #barEval{height:19px;border-radius:6px;overflow:hidden;position:relative;background:#282937;box-shadow:0 0 0 1px var(--line);margin:7px 0}
+ .player .taken{flex:1;justify-content:flex-start;overflow:visible}
+ .player .taken piece{min-width:0;flex-shrink:1;background-position:center}
+ .player .taken b{flex:none;color:var(--accent);font-weight:800}
+ .player>span:first-child{max-width:40%;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+ #fastBar #again{background:#a44b22;color:white}
+ #barEval:after{content:'';position:absolute;left:50%;top:0;height:100%;border-left:1px solid #d87b42}
+ #barEval{height:26px;border-radius:6px;overflow:hidden;position:relative;background:#282937;box-shadow:0 0 0 1px var(--line);margin:7px 0}
  #barEval div{height:100%;background:#fff;transition:width .25s}
- #barEval span{position:absolute;inset:0;text-align:center;color:#fff;mix-blend-mode:difference;font:bold 13px/19px system-ui}
+ #barEval span{position:absolute;inset:0;text-align:center;color:#fff;mix-blend-mode:difference;font:bold 13px/26px system-ui;z-index:1}
  #compactExit{display:none}
  body.focus960 #deck>:not(#fit){display:none}
  body.focus960 #deck{justify-content:flex-end}
@@ -1112,7 +1205,12 @@ function createHub(){
  return left
  }
  function evaluate(v,label){
- const p=50+48*Math.tanh(v/400)
+ const p=50+49*Math.tanh(v/400)
+ const desc=label.includes('Calcul')||label==='Nulle'?label:label==='Mat'?'Mat · '+(v>0?'Blancs':'Noirs'):v===0?'Égalité · 0,00':(v>0?'Blancs ':'Noirs ')+label.replace('.',',')
+ const bar=$('barEval')
+ bar.setAttribute('role','meter');bar.setAttribute('aria-label','Évaluation Stockfish')
+ bar.setAttribute('aria-valuenow',String(Math.round(p)));bar.setAttribute('aria-valuetext',desc)
+ label=desc
  $('barEval').firstChild.style.width=p+'%'
  $('barEval').lastChild.textContent=label
  }
@@ -1216,7 +1314,7 @@ function welcome281(){
  <small id="nickRule">3 à 20 caractères · lettres non accentuées, chiffres, tiret ou _</small>
  <label>Mot de passe<input id="secret960" name="password" type="password" required minlength="8" maxlength="128" placeholder="8 caractères minimum" autocomplete="current-password"></label>
  <label id="repeatLabel">Confirmer le mot de passe<input id="repeat960" type="password" autocomplete="new-password" maxlength="128"></label>
- <label class="stay"><input id="stay960" type="checkbox" checked>Rester connecté 7 jours sur cet appareil</label>
+ <label class="stay"><input id="stay960" type="checkbox" checked>Rester connecté 30 jours sur cet appareil · renouvelé automatiquement</label>
  <button class="orange" id="submit960" type="submit">Se connecter</button>
  <button type="button" class="bare" id="switch960"></button></fieldset></form>
  <div id="account960" hidden><h3 id="identity960"></h3><button id="openProfile960" class="orange">Mon profil</button><button id="end960">Se déconnecter</button></div>
@@ -1313,15 +1411,24 @@ function welcome281(){
  }catch{txt('entryNote','Serveur indisponible. Réessaie ou continue comme invité.')}
  finally{clearTimeout(timer);lock(false)}
  }
+ let restoring=false,retry,attempts=0
  async function restore(){
+ if(restoring||!session||me||busy||mode==='online'||!navigator.onLine)return
+ restoring=true;clearTimeout(retry)
  const old=session
  try{
  const v=await request('state',{},old)
  if(session!==old||mode==='online'||busy)return
  if(v.guest){forget();toast('Session expirée. Reconnecte-toi pour jouer en ligne.');return}
- if(v.n){me=v.n;paint();if((v.q||v.g&&!v.g.result)&&setup&&document.body.classList.contains('atHome')&&!document.querySelector('dialog[open]'))$('online').click()}
- }catch{}
+ if(!v.n)throw Error()
+ if(v.n){attempts=0;me=v.n;paint();if((v.q||v.g&&!v.g.result)&&setup&&document.body.classList.contains('atHome')&&!document.querySelector('dialog[open]'))$('online').click()}
+ }catch{
+ if(session===old)retry=setTimeout(restore,Math.min(30000,1200*2**Math.min(5,attempts++)))
+ }finally{restoring=false}
  }
+ window.addEventListener('online',restore)
+ window.addEventListener('pageshow',restore)
+ document.addEventListener('visibilitychange',()=>{if(!document.hidden)restore()})
  window.addEventListener('storage',e=>{
  if(e.key!==accountKey||!e.oldValue||e.oldValue!==session)return
  forget();toast('Session fermée dans un autre onglet.')
