@@ -768,7 +768,11 @@ function createHub(){
  #hubDetail .mini{width:128px;margin:0}
  #hubBody progress{accent-color:#ce7028;width:100%}
  #academyBar button{padding:8px 5px;flex:auto}
- #goHome{font-size:13px;padding:8px}
+ header #goHome{display:grid;place-items:center;flex:0 0 44px;height:44px;padding:0;margin-left:-8px;background:transparent;border:0;border-radius:0;box-shadow:none;color:var(--ink);-webkit-tap-highlight-color:transparent}
+ header #goHome:hover:not(:disabled){color:var(--accent)}
+ header #goHome:focus-visible{outline:2px solid var(--accent);outline-offset:-3px}
+ header #goHome:disabled{opacity:.5}
+ body:not(.atHome) header h1{margin-right:auto}
  body.atHome :is(main,#goHome,#viewBtn,#flip,#tag){display:none}
  body:not(.atHome) #landing{display:none}
  #prepNote,#notify{background:var(--shade);color:var(--ink);padding:10px;border-radius:10px;font-weight:650;margin-bottom:8px}
@@ -798,10 +802,7 @@ function createHub(){
  main{padding:0}main aside{margin:10px 6px}#deck,.player{padding:0 5px}
  #matrix{grid-template-columns:repeat(12,1fr)}
  #hubBody{padding:10px}
- body:not(.atHome) header h1{font-size:0!important;gap:0;letter-spacing:0}
- body:not(.atHome) header h1 b{display:none}
- body:not(.atHome) header h1 img{width:30px;height:30px}
- #goHome{font-size:12px;padding:6px}
+ body:not(.atHome) header h1{display:none}
  }
  @media(max-width:425px){#welcome p{display:none}#tag{display:none}#academyBar button{font-size:12px}#welcome{padding:17px 13px}#hubDetail .mini{width:90px}#deck{padding:0 2px}}
  `
@@ -823,8 +824,11 @@ function createHub(){
  }
  const main=document.querySelector('main')
  main.insertAdjacentHTML('beforebegin',`<div id="landing"><div id="welcome"><div><strong>Défi du jour · N° <span id="todayN"></span></strong><h2>Une position,<br>à toi de jouer.</h2><p>Découvre le départ du jour et joue les deux couleurs face à Maia.</p><button id="dailyPlay">Jouer le défi →</button></div></div><div id="launchpad"></div><div class="hubrow" id="jumpBar"></div></div>`)
- $('tag').before(btn(document.createDocumentFragment(),'Accueil',()=>home(true)))
- $('tag').previousElementSibling.id='goHome'
+ const back=btn(document.createDocumentFragment(),'',()=>home(true))
+ back.id='goHome'
+ back.setAttribute('aria-label','Retour à l’accueil')
+ back.innerHTML='<svg aria-hidden="true" width="29" height="29" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 12H4m7-7-7 7 7 7"/></svg>'
+ document.querySelector('header').prepend(back)
  $('playSurface').insertAdjacentHTML('beforebegin','<div id="barEval" hidden><div></div><span></span></div>')
  $('bottom').insertAdjacentHTML('afterend','<div id="prepNote" hidden></div>')
  $('timing').insertAdjacentHTML('beforeend',`<div id="preGame"><label>Observation avant le départ<select id="observe"><option value="0">Immédiat</option><option value="15">15 s</option><option value="30">30 s</option><option value="60">1 min</option><option value="120">2 min</option></select></label><label><input id="mirror" type="checkbox"> Miroir · deux parties, couleurs inversées</label><small id="mirrorHelp" hidden>Retour automatique après 15 secondes sur la même position. Chaque manche classée compte.</small><label id="shareLabel"><input id="shareGame" type="checkbox"> Autoriser les spectateurs connectés</label></div>`)
