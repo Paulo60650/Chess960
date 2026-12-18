@@ -15,6 +15,8 @@ aside nav{background:var(--shade);padding:6px;border-bottom:1px solid var(--line
 #heading{font:750 22px/1.2 system-ui;letter-spacing:-.7px;margin:0 0 15px}
 #start.primary{background:#24213f;color:white;box-shadow:0 3px 0 #f19858;font-size:15px;margin-top:5px}
 #start.primary:hover{background:#3e355f}
+#local.on,aside:has(#local.on) #start.primary{background:#a44b22;border-color:#a44b22;color:#fff}
+#local.on:hover,aside:has(#local.on) #start.primary:hover{background:#8c3c17;border-color:#8c3c17}
 #board{touch-action:none;user-select:none;-webkit-touch-callout:none;position:relative;box-shadow:0 4px 18px #301a101a}
 #board piece{cursor:grab}
 #board .sq.pre{box-shadow:inset 0 0 0 5px #724ab9}
