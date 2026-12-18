@@ -1,3 +1,5 @@
+import {createClub} from './club.mjs'
+let club
 import {fresh,load,name,action,clock,rank,initial} from './rules.mjs'
 import {makeSquare,parseUci,san} from 'chessops'
 const $=s=>document.getElementById(s),show=(s,v)=>$(s).hidden=!v,txt=(s,v)=>$(s).textContent=v,click=(s,f)=>$(s).onclick=f
@@ -145,7 +147,7 @@ function clocks(){
  for(let [id,c] of [['top',flip?'white':'black'],['bottom',flip?'black':'white']]){
  let t=Math.max(0,Math.ceil((g[c]-(g.turn===c&&!g.result&&!setup?Date.now()-g.stamp:0))/1000)),s=g.t?Math.floor(t/60)+':'+String(t%60).padStart(2,'0'):'∞'
  let label=g.players?.[c==='white'?0:1]||name(c)
- let html='<span>'+(c==='white'?'○ ':'● ')+label+(me&&label===me?' · toi':'')+'</span><span class="clock '+(g.turn===c&&!g.result?'active':'')+'">'+s+'</span>'
+ let html='<span>'+(c==='white'?'○ ':'● ')+label+(me&&label===me?' · toi':'')+'</span>'+club.captured(c)+'<span class="clock '+(g.turn===c&&!g.result?'active':'')+'">'+s+'</span>'
  if($(id).innerHTML!==html)$(id).innerHTML=html
  }}
 setInterval(()=>{if(!setup&&mode==='local'&&!g.result&&!(maiaGame()&&(loading||issue))){clock(g);if(g.result)render()}clocks()},200)
@@ -158,9 +160,12 @@ function board(){
  el.dataset.sq=sq;el.title=sq;el.setAttribute('aria-label',sq+(p?' '+p.role+' '+p.color:''))
  el.innerHTML=(i%8===0?'<i>'+sq[1]+'</i>':'')+(i>=56?'<i class="file">'+sq[0]+'</i>':'')+(p?'<piece class="'+p.role+' '+p.color+'"></piece>':'')
  el.onclick=()=>choose(k,b);$('board').append(el)
- }}
+ }
+ club?.sync()
+}
 function choose(k,b){
  if(setup){if(mode==='local')toast('Lance la partie ou ouvre Analyse');return}
+ if(club?.before(k))return
  if(botTurn())return
  if(mode!=='study'&&(g.result||ply!==g.moves.length||live()&&myColor()!==g.turn))return
  if(sel!==null&&b.dests(sel).has(k)){
@@ -191,7 +196,8 @@ function render(){
  for(let k of ['local','online','study'])$(k).classList.toggle('on',mode===k)
  connection.hidden=!online||offline
  show('login',online&&!me);show('offline',offline);show('auth',!offline)
- show('setup',setup&&auth&&!(online&&net.q));show('netsettings',online);show('timing',!study);show('lobby',online&&me&&setup)
+ show('setup',setup&&auth&&!(online&&net.q));show('netsettings',online);show('timing',!study);show('lobby',online&&me&&(setup||!!g.result))
+ $('rated').disabled=!hosted||net.v!==21
  show('game',!setup);show('actions',!setup&&!study&&!g.result);show('analysis',study&&!setup)
  txt('heading',study?'Étudier une position':'Créer une partie')
  txt('start',online?'Publier le défi':study?'Analyser avec Stockfish':'Jouer à deux sur cet écran')
@@ -236,9 +242,10 @@ click('start',()=>{
  let t=$('minutes').valueAsNumber,inc=$('inc').valueAsNumber
  if(!$('num').value||!$('num').checkValidity())return toast('Choisis un numéro de 0 à 959')
  if(mode!=='study'&&(!Number.isInteger(t)||!Number.isInteger(inc)||t<0||t>180||inc<0||inc>60||!t&&inc))return toast('Vérifie la cadence. Sans limite = 0 + 0.')
- if(mode==='online')return api('create',{pos:$('pick').value==='random'?-1:g.n,t,inc,side:$('side').value,friend:$('friend').value.trim()})
+ if(mode==='online')return api('create',{rated:!$('rated').disabled&&$('rated').value==='yes',pos:$('pick').value==='random'?-1:g.n,t,inc,side:$('side').value,friend:$('friend').value.trim()})
  if(mode==='local'&&vs&&!ready){launchMaia();return}
  setup=false;g=mode==='study'?fresh(g.n):fresh(g.n,t,inc)
+ if(mode==='local')g.localId=gameId()
  if(mode==='local'&&vs){
  const side=$('human').value
  const human=side==='any'?(Math.random()<.5?'white':'black'):side
@@ -294,12 +301,12 @@ async function api(a,data={}){
  try{
  const headers={'X-C960':'1','Content-Type':'application/json'}
  if(hosted&&session)headers.Authorization='Bearer '+session
- const r=await fetch(endpoint,{method:'POST',headers,body:JSON.stringify({a,...data}),signal:AbortSignal.timeout(90000),referrerPolicy:'no-referrer'})
+ const r=await fetch(endpoint,{method:'POST',headers,body:JSON.stringify({a,...data,visible:club?.present()}),signal:AbortSignal.timeout(90000),referrerPolicy:'no-referrer'})
  if(!r.ok)throw Error()
  let z=await r.json()
  if(mode!=='online')return
  if(hosted&&z.session){remember(z.session);delete z.session}
- if(hosted&&z.guest)remember('')
+ if(z.guest){hiddenGame='';if(hosted)remember('')}
  connection.textContent=z.n?'● Connecté · '+z.n:'● Serveur disponible · Choisis un pseudo unique et un mot de passe dédié.'
  if(z.error)return toast(z.error)
  let changed=me!==(z.n||'')||!!net.q!==!!z.q
@@ -311,16 +318,16 @@ async function api(a,data={}){
  let redraw=setup||x.id!==g.id||x.moves.length!==g.moves.length||x.result!==g.result||x.offer!==g.offer
  if(setup||x.id!==g.id||ply===g.moves.length)ply=x.moves.length
  x.stamp=Date.now();g=x
- if(setup)flip=myColor()==='black'
+ if(setup||redraw&&x.moves.length===0)flip=myColor()==='black'
  setup=false
  if(redraw){sel=null;render()}
  }else if(changed)render()
  txt('logout',me+' · Déconnexion')
  $('waiting').replaceChildren();$('offers').replaceChildren()
- const describe=q=>(q.t?q.t+' + '+q.inc:'∞')+' · '+(q.pos===-1?'Aléatoire':'N° '+q.pos)+' · '+(q.side==='any'?'Couleur libre':name(q.side))
+ const describe=q=>(q.rated?'Classée':'Amicale')+' · '+(q.t?q.t+' + '+q.inc:'∞')+' · '+(q.pos===-1?'Aléatoire':'N° '+q.pos)+' · '+(q.side==='any'?'Couleur libre':name(q.side))
  if(z.q){let b=document.createElement('button');b.textContent='Annuler';b.onclick=()=>api('cancel');txt('waiting','En attente '+(z.q.friend?'de '+z.q.friend:'')+' · '+describe(z.q)+' ');$('waiting').append(b)}
  txt('offers',z.list.length?'Défis disponibles':'Aucun défi disponible')
- for(let q of z.list){let b=document.createElement('button');b.textContent='Rejoindre '+q.n+' · '+describe(q);b.onclick=()=>api('join',{k:q.n});$('offers').append(b)}
+ for(let q of z.list){let b=document.createElement('button');b.textContent='Rejoindre '+q.n+' · '+describe(q);b.onclick=()=>api('join',{k:q.n,rated:!!q.rated,key:q.key});$('offers').append(b)}
  }catch(e){connection.textContent='Connexion interrompue. Touche En ligne pour réessayer.'}finally{clearTimeout(wait);pending=false}
 }
 $('auth').onsubmit=e=>{e.preventDefault();api('login',{n:$('user').value,p:$('pass').value})}
@@ -331,8 +338,30 @@ async function refresh(){
  setTimeout(refresh,live()?850:3500)
 }
 document.addEventListener('visibilitychange',()=>{if(!document.hidden&&mode==='online'&&!offline)api('state')})
+import {appearance} from "./appearance.mjs"
+function gameId(){return crypto.randomUUID?.()||Date.now()+'-'+Math.random()}
+appearance()
+club=createClub(()=>({mode,setup,g,ply,flip,me,session,net,hosted,endpoint,live:live(),busy:loading||pending&&pending!=='state'}),{
+ toast,
+ drag(a,b){sel=a;choose(b,load(g.fens[ply]))},
+ premove(u){claim=false;move(u)},
+ review(v){
+ if(mode==='local')localGame={g,setup,ply,flip}
+ mode='study';setup=false;g=structuredClone(v);g.t=0;flip=!!(me&&g.players?.[1]===me);go(0)
+ },
+ again(){
+ if(!g.result||setup)return
+ if(mode==='online'){
+ if(g.rated&&!confirm('Proposer une revanche classée avec les couleurs inversées ?'))return
+ const conf={pos:g.n,t:g.t,inc:g.inc,friend:g.players.find(n=>n!==me),side:other(myColor()),rated:!!g.rated}
+ hiddenGame=g.id;reset();api('create',conf);return
+ }
+ const prev=g
+ g=fresh(prev.n,prev.t,prev.inc);g.localId=gameId()
+ if(prev.bot){g.bot=other(prev.bot);g.skill=prev.skill;g.players=[...prev.players].reverse();flip=g.bot==='white'}
+ else flip=!flip
+ go(0)
+ }
+})
 refresh()
 render()
-
-import {appearance} from "./appearance.mjs"
-appearance()
