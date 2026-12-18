@@ -1,3 +1,4 @@
+import {parseSquare} from 'chessops'
 import * as T from 'three'
 import {mergeGeometries} from 'three/addons/utils/BufferGeometryUtils.js'
 
@@ -136,7 +137,7 @@ export function appearance(){
  <button id="viewBtn" class="fit" title="Changer de dimension">3D</button>
  <button id="styleBtn" class="fit" aria-label="Personnalisation" title="Personnalisation"><svg width="18" height="18" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><path d="M2 5h4m4 0h8M2 15h8m4 0h4"/><circle cx="8" cy="5" r="2.5"/><circle cx="12" cy="15" r="2.5"/></svg><span> Apparence</span></button>`)
  board.insertAdjacentHTML('afterend',`<div id="threeView" hidden></div>
- <div id="viewTools" hidden><small>Glisse pour tourner · Molette ou pince pour zoomer · Clic droit ou deux doigts pour déplacer</small>
+ <div id="viewTools" hidden><small>Glisse une pièce pour jouer · Case vide pour tourner · Molette ou pince pour zoomer · Clic droit ou deux doigts pour déplacer</small>
  <button id="projection" aria-pressed="true" title="Alterner entre vue carrée et vue libre">Vue carrée</button><button id="shrink" aria-label="Dézoomer">−</button><button id="grow" aria-label="Zoomer">+</button>
  <button id="resetCam" title="Réinitialiser la caméra">Recentrer</button></div>`)
  document.body.insertAdjacentHTML('beforeend',`
@@ -350,9 +351,10 @@ function create3D(board,host,s){
  for(const m of colors){m.metalness=brass?.48:.1;m.roughness=brass?.29:.48}
  for(let i=0;i<64;i++){
  const el=board.children[i],has=c=>el.classList.contains(c),elPiece=el.querySelector('piece')
- const tint=has('check')?'#e74747':has('sel')?'#ffb239':has('last')?(has('dark')?'#efb34d':'#e9df87'):has('dark')?s.dark:s.light
+ const tint=has('check')?'#e74747':has('pre')?'#bc89fa':has('sel')?'#ffb239':has('last')?(has('dark')?'#efb34d':'#e9df87'):has('dark')?s.dark:s.light
  cells[i].material.color.set(tint).multiplyScalar(.73)
  const p=men[i],dot=dots[i]
+ if(grabbed!==i)p.position.set(i%8-3.5,.035,(i>>3)-3.5)
  p.visible=!!elPiece
  if(elPiece){
  const role=elPiece.classList[0],black=elPiece.classList.contains('black'),key=role+flat
@@ -366,11 +368,35 @@ function create3D(board,host,s){
  draw()
  }
  const ray=new T.Raycaster(),pointers=new Map()
- function pick(x,y){
+ let grabbed=null,frameId
+ const indexAt=i=>parseSquare(board.children[i].dataset.sq)
+ function restore(i){
+ if(i==null)return
+ men[i].position.set(i%8-3.5,.035,(i>>3)-3.5);draw()
+ }
+ board.drag960??={}
+ board.drag960.animate=shifts=>{
+ cancelAnimationFrame(frameId)
+ const idx=k=>[...board.children].findIndex(x=>parseSquare(x.dataset.sq)===k)
+ const paths=shifts.map(([a,b])=>[idx(a),idx(b)])
+ const start=performance.now()
+ function tick(){
+ const f=Math.max(0,1-(performance.now()-start)/195)**2
+ for(const [a,b] of paths){
+ if(grabbed===b)continue
+ men[b].position.lerpVectors(cells[b].position,cells[a].position,f)
+ men[b].position.y=.035+.15*Math.sin(Math.PI*f)
+ }
+ draw()
+ if(f)frameId=requestAnimationFrame(tick)
+ }
+ frameId=requestAnimationFrame(tick)
+ }
+ function hitIndex(x,y,ground=false){
  const r=canvas.getBoundingClientRect()
  ray.setFromCamera(new T.Vector2(2*(x-r.left)/r.width-1,1-2*(y-r.top)/r.height),camera)
- const hit=ray.intersectObjects(hits.filter(m=>m.visible),false)[0]
- if(hit)board.children[hit.object.userData.index]?.click()
+ const hit=ray.intersectObjects(ground?cells:hits.filter(m=>m.visible),false)[0]
+ return hit?.object.userData.index
  }
  const gap=()=>{const [a,b]=[...pointers.values()];return Math.hypot(a.x-b.x,a.y-b.y)}
  let moved=false,dist=0
@@ -380,12 +406,22 @@ function create3D(board,host,s){
  pointers.set(e.pointerId,{x:e.clientX,y:e.clientY,startX:e.clientX,startY:e.clientY})
  moved=pointers.size>1||e.button===2
  if(pointers.size===2)dist=gap()
+ restore(grabbed);grabbed=null
+ if(!moved&&!e.shiftKey){
+ const i=hitIndex(e.clientX,e.clientY)
+ if(i!=null&&board.drag960?.movable?.(indexAt(i)))grabbed=i
+ }
  }
  canvas.onpointermove=e=>{
  const p=pointers.get(e.pointerId);if(!p)return
  const dx=e.clientX-p.x,dy=e.clientY-p.y
  if(!moved&&Math.hypot(e.clientX-p.startX,e.clientY-p.startY)<6)return
  moved=true;p.x=e.clientX;p.y=e.clientY
+ if(grabbed!==null){
+ hitIndex(e.clientX,e.clientY,true)
+ ray.ray.intersectPlane(new T.Plane(new T.Vector3(0,1,0),-.27),men[grabbed].position)
+ draw();return
+ }
  if(pointers.size===2){let d=gap();if(dist>5)scale(zoom*d/dist);dist=d}
  if(pointers.size>1||e.buttons===2||e.shiftKey){
  const step=2*camera.right/Math.max(1,side)/pointers.size
@@ -396,10 +432,15 @@ function create3D(board,host,s){
  canvas.onpointerup=e=>{
  if(!pointers.has(e.pointerId))return
  const p=pointers.get(e.pointerId)
- if(!moved&&Math.hypot(e.clientX-p.startX,e.clientY-p.startY)<6)pick(e.clientX,e.clientY)
+ if(!moved&&Math.hypot(e.clientX-p.startX,e.clientY-p.startY)<6)board.children[hitIndex(e.clientX,e.clientY)]?.click()
+ else if(grabbed!==null){
+ const to=hitIndex(e.clientX,e.clientY,true)
+ if(to!=null)board.drag960.drop(indexAt(grabbed),indexAt(to))
+ }
+ restore(grabbed);grabbed=null
  pointers.delete(e.pointerId)
  }
- canvas.onlostpointercapture=canvas.onpointercancel=e=>pointers.delete(e.pointerId)
+ canvas.onlostpointercapture=canvas.onpointercancel=e=>{if(pointers.delete(e.pointerId)){restore(grabbed);grabbed=null}}
  canvas.oncontextmenu=e=>e.preventDefault()
  canvas.addEventListener('wheel',e=>{e.preventDefault();scale(zoom*Math.exp(-e.deltaY*.0015))},{passive:false})
  canvas.onkeydown=e=>{
@@ -417,7 +458,7 @@ function create3D(board,host,s){
  }
  id('resetCam').onclick=reset;id('grow').onclick=()=>scale(zoom*1.2);id('shrink').onclick=()=>scale(zoom/1.2)
  new ResizeObserver(draw).observe(host)
- new MutationObserver(refresh).observe(board,{childList:true})
+ new MutationObserver(refresh).observe(board,{childList:true,subtree:true,attributes:true,attributeFilter:["class"]})
  canvas.addEventListener('webglcontextrestored',draw)
  return {refresh,reset}
 }
