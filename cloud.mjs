@@ -24,12 +24,85 @@ function throttle(k,max){
  else if(++bucket.count>max)reject('Trop de requêtes. Réessaie dans une minute.')
 }
 setInterval(()=>{for(const [k,v] of limits)if(v.end<Date.now())limits.delete(k)},60000).unref()
-async function save(g){await sql('UPDATE chess_games SET state=$1 WHERE id=$2',g,g.id)}
+// One rated game per Glicko-2 period, tau=0.5. Both ratings use the pre-game values.
+const debut={r:1500,d:350,s:0.06,count:0}
+function glicko(p,games){
+ const scale=173.7178,mu=(p.r-1500)/scale,phi=p.d/scale
+ let sum=0,precision=0
+ for(const [opponent,score] of games){
+  const k=1/Math.sqrt(1+3*(opponent.d/scale/Math.PI)**2)
+  const E=1/(1+Math.exp(k*((opponent.r-1500)/scale-mu)))
+  sum+=k*(score-E);precision+=k*k*E*(1-E)
+ }
+ const v=1/Math.max(precision,1e-12),delta=sum*v,a=Math.log(p.s*p.s),tau=.5
+ const f=x=>Math.exp(x)*(delta**2-phi**2-v-Math.exp(x))/(2*(phi**2+v+Math.exp(x))**2)-(x-a)/tau**2
+ let A=a,B=a-tau
+ if(delta**2>phi**2+v)B=Math.log(delta**2-phi**2-v)
+ else while(f(B)<0)B-=tau
+ let fa=f(A),fb=f(B)
+ for(let j=0;j<90&&Math.abs(B-A)>1e-7;j++){
+  const C=A+(A-B)*fa/(fb-fa),fc=f(C)
+  if(fc*fb<=0){A=B;fa=fb}else fa/=2
+  B=C;fb=fc
+ }
+ const s=Math.exp(A/2),D=1/Math.sqrt(1/(phi**2+s*s)+precision)
+ return {r:1500+scale*(mu+D*D*sum),d:Math.min(350,scale*D),s,count:p.count+games.length}
+}
+function outcome(result){
+ if(result.startsWith('Nulle'))return .5
+ return result.includes('Blancs')!==result.includes('abandonnent')?1:0
+}
+await sql("ALTER TABLE chess_members ADD COLUMN IF NOT EXISTS rating jsonb, ADD COLUMN IF NOT EXISTS avatar integer NOT NULL DEFAULT 0")
+await sql("CREATE INDEX IF NOT EXISTS chess_players_idx ON chess_games USING gin ((state->'players'))")
+const present=new Map()
+async function save(g){
+ if(!g.result){await sql("UPDATE chess_games SET state=$1 WHERE id=$2 AND state->>'result'=''",g,g.id);return}
+ const db=await pool.connect()
+ try{
+  await db.query('BEGIN')
+  const locked=await db.query("SELECT id FROM chess_games WHERE id=$1 AND state->>'result'='' FOR UPDATE",[g.id])
+  if(locked.rows.length){
+   g.finished=Date.now()
+   if(g.rated){
+    const {rows}=await db.query('SELECT nick,rating FROM chess_members WHERE nick IN ($1,$2) ORDER BY nick FOR UPDATE',g.players)
+    const old=g.players.map(n=>rows.find(x=>x.nick===n).rating||debut)
+    const score=outcome(g.result)
+    const updated=old.map((p,i)=>glicko(p,[[old[1-i],i?1-score:score]]))
+    g.points=updated.map((p,i)=>Math.round(p.r)-Math.round(old[i].r))
+    g.ratings=updated.map(p=>Math.round(p.r))
+    for(const i of [0,1])await db.query('UPDATE chess_members SET rating=$1 WHERE nick=$2',[updated[i],g.players[i]])
+   }
+   await db.query('UPDATE chess_games SET state=$1 WHERE id=$2',[g,g.id])
+  }
+  await db.query('COMMIT')
+ }catch(e){await db.query('ROLLBACK');throw e}finally{db.release()}
+}
+async function profile(n,b){
+ if(b.a==='avatar'){
+  if(!Number.isInteger(b.icon)||b.icon<0||b.icon>5)reject('Avatar inconnu')
+  await sql('UPDATE chess_members SET avatar=$1 WHERE nick=$2',b.icon,n)
+ }
+ const [account]=await sql('SELECT avatar,rating FROM chess_members WHERE nick=$1',n)
+ const leaders=await sql("SELECT nick,avatar,rating FROM chess_members WHERE rating IS NOT NULL ORDER BY (rating->>'r')::float DESC,nick LIMIT 100")
+ const results=await sql(`SELECT id,state->'players' AS players,state->>'result' AS result,state->'n' AS n,
+ state->'rated' AS rated,state->'points' AS points,state->'t' AS t,state->'inc' AS inc,
+ jsonb_array_length(state->'moves') AS ply,coalesce(state->'finished',state->'stamp') AS stamp
+ FROM chess_games WHERE state->'players' @> $1::jsonb AND state->>'result'<>''
+ ORDER BY coalesce(state->'finished',state->'stamp') DESC,id`,JSON.stringify([n]))
+ const stats=[0,0,0]
+ for(const r of results){
+ const white=outcome(r.result)
+ r.score=r.players[0]===n?white:1-white
+ stats[2-2*r.score]++
+ }
+ const page=Number.isSafeInteger(b.page)&&b.page>0?b.page:0
+ return {nick:n,avatar:account.avatar,rating:account.rating||debut,stats,leaders,total:results.length,page,results:results.slice(page*15,page*15+15),online:[...present.keys()].filter(k=>k!==n)}
+}
 async function join(n,k,side){
  const q=waiting.get(k)
  if(!q||k===n||q.friend&&q.friend!==n.toLowerCase())reject('Défi indisponible')
  const g=fresh(q.pos===-1?randomInt(960):q.pos,q.t,q.inc)
- g.id=token();g.players=[k,n]
+ g.rated=!!q.rated;g.id=token();g.players=[k,n]
  if(q.side==='black'||q.side==='any'&&(side==='white'||side==='any'&&randomInt(2)))g.players.reverse()
  const rows=await sql(`WITH game AS (INSERT INTO chess_games VALUES ($1,$2) RETURNING id)
  UPDATE chess_members SET current_game=game.id FROM game WHERE nick IN ($3,$4) RETURNING nick`,g.id,g,k,n)
@@ -59,6 +132,16 @@ async function request(b,auth,ip){
  LEFT JOIN chess_games g ON g.id=m.current_game WHERE t.id=$1 AND t.expires>$2`,id,now)
  if(!user)return {guest:true}
  const n=user.nick
+ for(const [who,ts] of present)if(now-ts>30000)present.delete(who)
+ if(b.visible===true)present.set(n,now)
+ if(b.visible===false||a==='logout')present.delete(n)
+ if(a==='profile'||a==='avatar')return profile(n,b)
+ if(a==='review'){
+  if(typeof b.game!=='string')reject('Partie inconnue')
+  const [record]=await sql("SELECT state FROM chess_games WHERE id=$1 AND state->'players' @> $2::jsonb AND state->>'result'<>''",b.game,JSON.stringify([n]))
+  if(!record)reject('Partie indisponible')
+  return {game:record.state}
+ }
  let g=user.state
  if(a==='logout'){waiting.delete(n);await sql('DELETE FROM chess_tokens WHERE id=$1',id);return {guest:true}}
  for(const [k,q] of waiting)if(now-q.seen>45000)waiting.delete(k)
@@ -66,15 +149,20 @@ async function request(b,auth,ip){
  if(g&&!g.result){clock(g);if(g.result)await save(g)}
  if(a==='join'||a==='create'){
  if(g&&!g.result)reject('Partie en cours')
- if(a==='join')g=await join(n,b.k,'any')
+ if(a==='join'){
+ const offer=waiting.get(b.k)
+ if(!offer||offer.rated!==(b.rated===true)||offer.rated&&offer.key!==b.key)reject('Vérifie les conditions du défi')
+ g=await join(n,b.k,'any')
+ }
  else{
  let {t,inc,pos,side,friend}=b
+ const rated=b.rated===true
  if(![t,inc,pos].every(Number.isInteger)||t<0||t>180||inc<0||inc>60||(!t&&inc)||pos< -1||pos>959||!['white','black','any'].includes(side)||typeof friend!=='string')reject('Paramètres invalides')
  friend=friend.toLowerCase()
  if(friend&&(!valid.test(friend)||friend===n.toLowerCase()||!(await sql('SELECT nick FROM chess_members WHERE login=$1',friend)).length))reject('Pseudo adverse introuvable')
- const match=[...waiting.values()].find(q=>q.n!==n&&!friend&&!q.friend&&q.t===t&&q.inc===inc&&q.pos===pos&&(q.side==='any'||side==='any'||side!==q.side))
+ const match=[...waiting.values()].find(q=>q.n!==n&&!friend&&!q.friend&&q.rated===rated&&q.t===t&&q.inc===inc&&q.pos===pos&&(q.side==='any'||side==='any'||side!==q.side))
  if(match)g=await join(n,match.n,side)
- else waiting.set(n,{n,t,inc,pos,side,friend,seen:now})
+ else waiting.set(n,{n,t,inc,rated,key:token(),pos,side,friend,seen:now})
  }}
  if(['move','draw','claim','resign'].includes(a)){
  if(!g||!g.players.includes(n)||g.id!==b.id||g.moves.length!==b.ply)reject('Partie actualisée, réessaie')
@@ -83,14 +171,14 @@ async function request(b,auth,ip){
  }
  const q=waiting.get(n)
  if(q)q.seen=now
- return {n,q,g,list:[...waiting.values()].filter(x=>x.n!==n&&(!x.friend||x.friend===n.toLowerCase()))}
+ return {v:21,n,q,g,list:[...waiting.values()].filter(x=>x.n!==n&&(!x.friend||x.friend===n.toLowerCase()))}
 }
 // One free instance. Serialize game updates so two requests cannot claim the same seat.
 let tail=Promise.resolve(),backlog=0
 http.createServer(async(req,res)=>{
  res.setHeader('Cache-Control','no-store')
  res.setHeader('Content-Type','application/json')
- if(req.method==='GET'&&req.url==='/')return res.end('{"service":"Cavalier 960","ok":true}')
+ if(req.method==='GET'&&req.url==='/')return res.end('{"service":"Cavalier 960","ok":true,"version":21}')
  if(req.url!=='/api'||req.headers.origin!==origin){res.writeHead(403);return res.end()}
  res.setHeader('Access-Control-Allow-Origin',origin)
  res.setHeader('Access-Control-Allow-Headers','Content-Type, X-C960, Authorization')
