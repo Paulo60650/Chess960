@@ -265,8 +265,10 @@ function model(role,facets=32){
 }
 function create3D(board,host,s){
  const scene=new T.Scene(),camera=new T.OrthographicCamera(-5,5,5,-5,.1,80)
+ const mobile=matchMedia('(pointer:coarse)').matches||innerWidth<760
+ const density=()=>Math.min(window.devicePixelRatio||1,mobile?1.5:2)
  const renderer=new T.WebGLRenderer({antialias:true,alpha:true,powerPreference:'low-power'})
- renderer.setPixelRatio(Math.min(window.devicePixelRatio||1,2))
+ renderer.setPixelRatio(density())
  renderer.shadowMap.enabled=true;renderer.shadowMap.type=T.PCFSoftShadowMap
  const canvas=renderer.domElement
  canvas.setAttribute('aria-label','Échiquier 3D. Flèches pour tourner, + et − pour zoomer, 0 pour recentrer.')
@@ -327,10 +329,10 @@ function create3D(board,host,s){
  const clamp=(n,lo,hi)=>Math.min(hi,Math.max(lo,n))
  function paint(){
  raf=0
- if(host.hidden||!host.clientWidth)return
+ if(document.hidden||host.hidden||!host.clientWidth)return
  const {width,height}=canvas.getBoundingClientRect()
  if(!width||!height)return
- const dpr=Math.min(window.devicePixelRatio||1,2)
+ const dpr=density()
  if(renderer.getPixelRatio()!==dpr)renderer.setPixelRatio(dpr)
  if(side!==width||canvas.height!==Math.floor(height*dpr)){
  side=width;renderer.setSize(width,height,false)
@@ -368,7 +370,7 @@ function create3D(board,host,s){
  p.visible=!!elPiece
  if(elPiece){
  const role=elPiece.classList[0],black=elPiece.classList.contains('black'),key=role+s.men
- if(!geoCache.has(key))geoCache.set(key,model(role,ice?5:ruby?16:flat?8:32).scale(ruby?1.08:1,ruby?.82:1,ruby?1.08:1))
+ if(!geoCache.has(key))geoCache.set(key,model(role,ice?5:ruby?16:flat?8:mobile?18:32).scale(ruby?1.08:1,ruby?.82:1,ruby?1.08:1))
  p.geometry=geoCache.get(key);p.material=colors[+black]
  p.position.y=has('sel')?.145:.035
  p.rotation.y=role==='knight'?(black!==board.children[0].dataset.sq.startsWith('h')?-2.65:.49):0
@@ -467,6 +469,7 @@ function create3D(board,host,s){
  e.preventDefault();draw()
  }
  id('resetCam').onclick=reset;id('grow').onclick=()=>scale(zoom*1.2);id('shrink').onclick=()=>scale(zoom/1.2)
+ document.addEventListener('visibilitychange',()=>{if(!document.hidden)draw()})
  new ResizeObserver(draw).observe(host)
  new MutationObserver(refresh).observe(board,{childList:true,subtree:true,attributes:true,attributeFilter:["class"]})
  canvas.addEventListener('webglcontextrestored',draw)
