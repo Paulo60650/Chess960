@@ -4,6 +4,7 @@ import {promisify} from 'node:util'
 import {Pool} from 'pg'
 import {fresh,clock,action} from './rules.mjs'
 const origin='https://paulo60650.github.io'
+const sessionLife=30*86400000
 const token=()=>randomBytes(32).toString('hex')
 const digest=x=>createHash('sha256').update(x).digest('hex')
 const valid=/^[A-Za-z0-9_-]{3,20}$/
@@ -14,10 +15,12 @@ if(!process.env.DATABASE_URL)throw Error('DATABASE_URL missing')
 const pool=new Pool({connectionString:process.env.DATABASE_URL,max:3,idleTimeoutMillis:15000,connectionTimeoutMillis:15000})
 pool.on('error',()=>console.error('PostgreSQL connection interrupted'))
 const sql=async(q,...v)=>(await pool.query(q,v)).rows
-await sql(`CREATE TABLE IF NOT EXISTS chess_members(
+// Static DDL in one round trip on cold starts.
+const schema=[]
+schema.push(`CREATE TABLE IF NOT EXISTS chess_members(
  login text primary key, nick text unique not null, salt text not null, pass bytea not null, current_game text)`)
-await sql('CREATE TABLE IF NOT EXISTS chess_tokens(id text primary key,nick text not null,expires bigint not null)')
-await sql('CREATE TABLE IF NOT EXISTS chess_games(id text primary key,state jsonb not null)')
+schema.push('CREATE TABLE IF NOT EXISTS chess_tokens(id text primary key,nick text not null,expires bigint not null)')
+schema.push('CREATE TABLE IF NOT EXISTS chess_games(id text primary key,state jsonb not null)')
 function throttle(k,max){
  const now=Date.now(),bucket=limits.get(k)
  if(!bucket||bucket.end<now)limits.set(k,{count:1,end:now+60000})
@@ -52,24 +55,25 @@ function outcome(result){
  if(result.startsWith('Nulle'))return .5
  return result.includes('Blancs')!==result.includes('abandonnent')?1:0
 }
-await sql("ALTER TABLE chess_members ADD COLUMN IF NOT EXISTS rating jsonb, ADD COLUMN IF NOT EXISTS avatar integer NOT NULL DEFAULT 0")
-await sql("CREATE INDEX IF NOT EXISTS chess_players_idx ON chess_games USING gin ((state->'players'))")
-await sql(`ALTER TABLE chess_members ADD COLUMN IF NOT EXISTS bands jsonb NOT NULL DEFAULT '{}'::jsonb`)
-await sql(`CREATE TABLE IF NOT EXISTS chess_links (sender text NOT NULL,recipient text NOT NULL,accepted boolean DEFAULT false,PRIMARY KEY(sender,recipient))`)
+schema.push("ALTER TABLE chess_members ADD COLUMN IF NOT EXISTS rating jsonb, ADD COLUMN IF NOT EXISTS avatar integer NOT NULL DEFAULT 0")
+schema.push("CREATE INDEX IF NOT EXISTS chess_players_idx ON chess_games USING gin ((state->'players'))")
+schema.push(`ALTER TABLE chess_members ADD COLUMN IF NOT EXISTS bands jsonb NOT NULL DEFAULT '{}'::jsonb`)
+schema.push(`CREATE TABLE IF NOT EXISTS chess_links (sender text NOT NULL,recipient text NOT NULL,accepted boolean DEFAULT false,PRIMARY KEY(sender,recipient))`)
 const present=new Map(),chat=new Map()
 const category=g=>!g.t?'Libre':g.t*60+40*g.inc<180?'Bullet':g.t*60+40*g.inc<480?'Blitz':'Rapide'
-await sql(`ALTER TABLE chess_members ADD COLUMN IF NOT EXISTS owner boolean NOT NULL DEFAULT false,
+schema.push(`ALTER TABLE chess_members ADD COLUMN IF NOT EXISTS owner boolean NOT NULL DEFAULT false,
  ADD COLUMN IF NOT EXISTS prefs jsonb NOT NULL DEFAULT '{}', ADD COLUMN IF NOT EXISTS country text DEFAULT '',
  ADD COLUMN IF NOT EXISTS emblem text DEFAULT '', ADD COLUMN IF NOT EXISTS mail text, ADD COLUMN IF NOT EXISTS verified boolean DEFAULT false,
  ADD COLUMN IF NOT EXISTS google text UNIQUE, ADD COLUMN IF NOT EXISTS rescue text, ADD COLUMN IF NOT EXISTS code text,
  ADD COLUMN IF NOT EXISTS deadline bigint, ADD COLUMN IF NOT EXISTS purpose text`)
-await sql(`CREATE TABLE IF NOT EXISTS c960_install (id integer primary key)`)
-await sql(`WITH first_run AS (INSERT INTO c960_install VALUES (32) ON CONFLICT DO NOTHING RETURNING id)
+schema.push(`CREATE TABLE IF NOT EXISTS c960_install (id integer primary key)`)
+schema.push(`WITH first_run AS (INSERT INTO c960_install VALUES (32) ON CONFLICT DO NOTHING RETURNING id)
  UPDATE chess_members SET owner=true WHERE login='polo' AND EXISTS (SELECT 1 FROM first_run)`)
-await sql(`CREATE TABLE IF NOT EXISTS c960_blocks (who text,other text,PRIMARY KEY(who,other))`)
-await sql(`CREATE TABLE IF NOT EXISTS c960_flags (id serial PRIMARY KEY,author text,subject text,reason text,created bigint,closed boolean DEFAULT false)`)
-await sql(`CREATE TABLE IF NOT EXISTS c960_traffic (day date PRIMARY KEY,visits int DEFAULT 0)`)
-await sql(`CREATE TABLE IF NOT EXISTS c960_backups(day date PRIMARY KEY,data jsonb)`)
+schema.push(`CREATE TABLE IF NOT EXISTS c960_blocks (who text,other text,PRIMARY KEY(who,other))`)
+schema.push(`CREATE TABLE IF NOT EXISTS c960_flags (id serial PRIMARY KEY,author text,subject text,reason text,created bigint,closed boolean DEFAULT false)`)
+schema.push(`CREATE TABLE IF NOT EXISTS c960_traffic (day date PRIMARY KEY,visits int DEFAULT 0)`)
+schema.push(`CREATE TABLE IF NOT EXISTS c960_backups(day date PRIMARY KEY,data jsonb)`)
+await pool.query(schema.join(';\n'))
 console.log((await sql('SELECT 1 FROM chess_members WHERE owner LIMIT 1')).length?'Dashboard assigned':'Dashboard disabled')
 const active=new Map(),blocked=new Map(),config={google:process.env.GOOGLE_CLIENT_ID||'',email:!!(process.env.RESEND_API_KEY&&process.env.MAIL_FROM)}
 const today=()=>Math.floor(Date.now()/86400000)
@@ -96,7 +100,7 @@ async function snapshot(){
  await sql('DELETE FROM c960_backups WHERE day<current_date-2')
  lastCopy=day
 }
-await snapshot()
+snapshot().catch(()=>console.error('Snapshot unavailable'))
 setInterval(()=>snapshot().catch(()=>console.error('Snapshot unavailable')),3600000).unref()
 async function tx(fn){
  const db=await pool.connect()
@@ -133,7 +137,7 @@ async function googleId(value){
 async function issue(n,ip){
  const secret=token()
  await sql('DELETE FROM chess_tokens WHERE expires<$1',Date.now())
- await sql('INSERT INTO chess_tokens VALUES ($1,$2,$3)',digest(secret),n,Date.now()+604800000)
+ await sql('INSERT INTO chess_tokens VALUES ($1,$2,$3)',digest(secret),n,Date.now()+sessionLife)
  return {...await request({a:'state'},secret,ip),session:secret}
 }
 async function public32(b,ip){
@@ -401,14 +405,17 @@ async function request(b,auth,ip){
  }else if(!row||!timingSafeEqual(pass,row.pass))reject('Identifiants incorrects')
  const secret=token()
  await sql('DELETE FROM chess_tokens WHERE expires<$1',now)
- await sql('INSERT INTO chess_tokens VALUES ($1,$2,$3)',digest(secret),row?.nick||b.n,now+604800000)
+ await sql('INSERT INTO chess_tokens VALUES ($1,$2,$3)',digest(secret),row?.nick||b.n,now+sessionLife)
  return {...await request({a:'state'},secret,ip),session:secret}
  }
  if(!/^[a-f0-9]{64}$/.test(auth))return {guest:true}
  const id=digest(auth)
- const [user]=await sql(`SELECT t.nick,g.state FROM chess_tokens t JOIN chess_members m ON m.nick=t.nick
+ const [user]=await sql(`SELECT t.nick,t.expires,g.state FROM chess_tokens t JOIN chess_members m ON m.nick=t.nick
  LEFT JOIN chess_games g ON g.id=m.current_game WHERE t.id=$1 AND t.expires>$2`,id,now)
  if(!user)return {guest:true}
+ // Refresh active sessions at most once per hour, never resurrect expired tokens.
+ if(a==='state'&&Number(user.expires)<now+sessionLife-3600000)
+ await sql('UPDATE chess_tokens SET expires=$1 WHERE id=$2 AND expires>$3',now+sessionLife,id,now)
  const n=user.nick
  active.set(n,now)
  for(const [k,v] of active)if(now-v>90000)active.delete(k)
@@ -465,7 +472,7 @@ async function request(b,auth,ip){
  friend=friend.toLowerCase()
  if(friend&&(await sql('SELECT 1 FROM c960_blocks WHERE (who=$1 AND lower(other)=$2) OR (other=$1 AND lower(who)=$2)',n,friend)).length)reject('Défi indisponible')
  if(friend&&(!valid.test(friend)||friend===n.toLowerCase()||!(await sql('SELECT nick FROM chess_members WHERE login=$1',friend)).length))reject('Pseudo adverse introuvable')
- const match=[...waiting.values()].find(q=>q.n!==n&&!banned(n,q.n)&&q.daily===daily&&q.rounds===rounds&&!friend&&!q.friend&&q.rated===rated&&q.mirror===mirror&&q.open===open&&q.prep===prep&&q.t===t&&q.inc===inc&&q.pos===pos&&(q.side==='any'||side==='any'||side!==q.side))
+ const match=[...waiting.values()].find(q=>q.n!==n&&!banned(n,q.n)&&q.daily===daily&&q.rounds===rounds&&((!friend&&!q.friend)||(friend===q.n.toLowerCase()&&q.friend===n.toLowerCase()))&&q.rated===rated&&q.mirror===mirror&&q.open===open&&q.prep===prep&&q.t===t&&q.inc===inc&&q.pos===pos&&(q.side==='any'||side==='any'||side!==q.side))
  if(match)g=await join(n,match.n,side)
  else waiting.set(n,{n,t,inc,rated,key:token(),pos,side,friend,mirror,open,prep,rounds,daily,seen:now})
  }}
@@ -488,7 +495,7 @@ let tail=Promise.resolve(),backlog=0
 http.createServer(async(req,res)=>{
  res.setHeader('Cache-Control','no-store')
  res.setHeader('Content-Type','application/json')
- if(req.method==='GET'&&req.url==='/')return res.end('{"service":"Cavalier 960","ok":true,"version":32}')
+ if(req.method==='GET'&&req.url==='/')return res.end('{"service":"Cavalier 960","ok":true,"version":34}')
  if(req.url!=='/api'||req.headers.origin!==origin){res.writeHead(403);return res.end()}
  res.setHeader('Access-Control-Allow-Origin',origin)
  res.setHeader('Access-Control-Allow-Headers','Content-Type, X-C960, Authorization')
