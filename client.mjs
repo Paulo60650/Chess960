@@ -783,6 +783,7 @@ function createHub(){
  #compactExit{display:none}
  body.focus960 #deck>:not(#fit){display:none}
  body.focus960 #deck{justify-content:flex-end}
+ body.focus960:has(#prepNote:not([hidden])) main{width:min(100%,calc(100dvh - 235px))}
  body.focus960 #fit:after{content:" Quitter"}
  body.focus960 #fit{width:auto}
  body.focus960 #compactExit{display:block;position:fixed;left:8px;top:8px}
@@ -825,14 +826,14 @@ function createHub(){
  $('tag').before(btn(document.createDocumentFragment(),'Accueil',()=>home(true)))
  $('tag').previousElementSibling.id='goHome'
  $('playSurface').insertAdjacentHTML('beforebegin','<div id="barEval" hidden><div></div><span></span></div>')
- $('status').insertAdjacentHTML('afterend','<div id="prepNote" hidden></div>')
+ $('bottom').insertAdjacentHTML('afterend','<div id="prepNote" hidden></div>')
  $('timing').insertAdjacentHTML('beforeend',`<div id="preGame"><label>Observation avant le départ<select id="observe"><option value="0">Immédiat</option><option value="15">15 s</option><option value="30">30 s</option><option value="60">1 min</option><option value="120">2 min</option></select></label><label><input id="mirror" type="checkbox"> Miroir · deux parties, couleurs inversées</label><small id="mirrorHelp" hidden>Retour automatique après 15 secondes sur la même position. Chaque manche classée compte.</small><label id="shareLabel"><input id="shareGame" type="checkbox"> Autoriser les spectateurs connectés</label></div>`)
  $('mirror').onchange=()=>$('mirrorHelp').hidden=!$('mirror').checked
  $('lobby').insertAdjacentHTML('afterbegin','<div id="social"><div class="hubrow"><button id="friends">Amis et directs</button><button id="alerts">Notifications</button></div><div id="notify" hidden role="status"></div></div>')
  $('game').insertAdjacentHTML('beforeend',`<details id="chat" hidden><summary>Discussion privée</summary><div id="messages" role="log"></div><form class="hubrow"><input aria-label="Message" maxlength="200" placeholder="Écrire à ton adversaire…" required><button>Envoyer</button></form><small>30 derniers messages, effacés en fin de partie ou au redémarrage du serveur.</small></details>`)
  document.body.insertAdjacentHTML('beforeend','<dialog id="hubDialog" aria-labelledby="hubHeading"><div id="hubTitle"><h2 id="hubHeading"></h2><button id="closeHub" aria-label="Fermer">×</button></div><div id="hubBody"></div></dialog>')
  const dialog=$('hubDialog'),body=$('hubBody')
- let ticket=0,watchTimer,previous='',notifyKey='',observing=false,cycle=null
+ let shownBoard='',ticket=0,watchTimer,previous='',notifyKey='',observing=false,cycle=null
  function close(){clearTimeout(watchTimer);ticket++;if(dialog.open)dialog.close()}
  dialog.onclose=()=>{if(!dialog.open){ticket++;clearTimeout(watchTimer)}}
  $('closeHub').onclick=close
@@ -864,7 +865,7 @@ function createHub(){
  }
  if(n!==undefined){preview(n);$('pick').value='chosen'}
  if(tab==='study'&&setup){setup=false;go(0)}
- if(tab!=='study'&&window.innerWidth<821)document.querySelector('aside').scrollIntoView?.({block:'start'})
+ if(tab!=='study'&&setup&&window.innerWidth<821)document.querySelector('aside').scrollIntoView?.({block:'start'})
  }
  const cards=[
  ['À deux','Sur le même écran','M3 21h18M5 18h14L17 9H7ZM12 3v6M9 5h6',()=>route('local')],
@@ -1057,6 +1058,13 @@ function createHub(){
  $('barEval').lastChild.textContent=label
  }
  function sync(){
+ const surface=setup?'':mode==='study'?'study':g.id||g.localId||mode
+ if(surface&&shownBoard!==surface&&window.innerWidth<821){
+ requestAnimationFrame(()=>{
+ if(!setup&&!document.body.classList.contains('atHome'))window.scrollTo(0,0)
+ })
+ }
+ shownBoard=surface
  if(live()||net.q||!setup&&mode==='local'&&!g.result){
  if(dialog.open)close()
  document.body.classList.remove('atHome')
