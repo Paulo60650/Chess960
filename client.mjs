@@ -6,8 +6,10 @@ const $=s=>document.getElementById(s),show=(s,v)=>$(s).hidden=!v,txt=(s,v)=>$(s)
 let mode='local',setup=true,g=fresh(518),ply=0,sel=null,flip=false,me='',net={},pending=false,claim=false,timer,worker,offline=location.protocol==='file:',localGame,hiddenGame=''
 const hosted=location.origin==='https://paulo60650.github.io'
 const endpoint=hosted?'https://cavalier960-paulo60650.onrender.com/api':'/api'
-let session=''
-if(hosted)try{session=sessionStorage.getItem('cavalier960.session')||''}catch{}
+const accountKey='cavalier960.session'
+let session='',paintAccount
+if(hosted){try{session=sessionStorage.getItem(accountKey)||''}catch{}
+ if(!session)try{session=localStorage.getItem(accountKey)||''}catch{}}
 const connection=document.createElement('small')
 connection.setAttribute('role','status')
 connection.style.cssText='margin:0 0 10px;color:#22674d'
@@ -17,9 +19,15 @@ if(hosted){
  const footer=$('state')?.nextElementSibling
  if(footer)footer.firstChild.textContent='Cavalier 960 · '
 }
-function remember(v){
- session=v
- try{if(v)sessionStorage.setItem('cavalier960.session',v);else sessionStorage.removeItem('cavalier960.session')}catch{}
+function remember(v,keep=false){
+ const old=session;session=v
+ try{sessionStorage.removeItem(accountKey)}catch{}
+ try{
+ if(keep&&v){localStorage.setItem(accountKey,v);return true}
+ if(localStorage.getItem(accountKey)===old)localStorage.removeItem(accountKey)
+ }catch{}
+ if(v)try{sessionStorage.setItem(accountKey,v)}catch{}
+ return false
 }
 const live=()=>mode==='online'&&!setup&&!g.result,other=c=>c==='white'?'black':'white',myColor=()=>g.players?.[0]===me?'white':'black'
 function toast(s){txt('msg',s);show('msg',true);clearTimeout(timer);timer=setTimeout(()=>show('msg',false),3500)}
@@ -196,7 +204,7 @@ function render(){
  let study=mode==='study',online=mode==='online',auth=!online||!!me
  for(let k of ['local','online','study'])$(k).classList.toggle('on',mode===k)
  connection.hidden=!online||offline
- show('login',online&&!me);show('offline',offline);show('auth',!offline)
+ show('login',online&&!me);show('offline',offline);show('auth',!offline&&!hosted)
  show('setup',setup&&auth&&!(online&&net.q));show('netsettings',online);show('timing',!study);show('lobby',online&&me&&(setup||!!g.result))
  $('rated').disabled=!hosted||net.v!==21
  show('game',!setup);show('actions',!setup&&!study&&!g.result);show('analysis',study&&!setup)
@@ -313,7 +321,7 @@ async function api(a,data={}){
  connection.textContent=z.n?'● Connecté · '+z.n:'● Serveur disponible · Choisis un pseudo unique et un mot de passe dédié.'
  if(z.error)return toast(z.error)
  let changed=me!==(z.n||'')||!!net.q!==!!z.q
- me=z.n||'';net=z
+ me=z.n||'';net=z;paintAccount?.()
  if(!me){if(!setup||changed)reset();return}
  hub.notify(z)
  $('pass').value=''
@@ -371,6 +379,7 @@ const school=academy()
 const hub=createHub()
 try{if(hosted&&session&&sessionStorage.getItem('c960.resume')==='true'){mode='online';hub.home(false)}}catch{}
 window.addEventListener('pagehide',()=>{try{sessionStorage.setItem('c960.resume',String(mode==='online'&&!!session))}catch{}})
+paintAccount=welcome281()
 refresh()
 render()
 function academy(){
@@ -725,7 +734,7 @@ function academy(){
  },true)
  $('new').addEventListener('click',()=>{match=null})
  $('start').addEventListener('click',()=>{match=null})
- document.querySelectorAll('details summary').forEach(e=>{if(e.textContent.includes('V2.1'))e.textContent='Commandes de jeu · V2.7'})
+ document.querySelectorAll('details summary').forEach(e=>{if(e.textContent.includes('V2.1'))e.textContent='Commandes de jeu · V2.8.1'})
  return {sync}
 }
 function createHub(){
@@ -1115,4 +1124,162 @@ function createHub(){
  window.addEventListener('online',()=>{if(mode==='online')api('state')})
  home(true)
  return {sync,prep,evaluate,notify,options,begin,home}
+}
+function welcome281(){
+ if(!hosted)return
+ const style=document.createElement('style')
+ style.textContent=`
+ #entry960{width:min(440px,94vw);max-height:94dvh;padding:0;border:none;border-radius:24px;color:var(--ink);background:var(--paper);box-shadow:0 20px 90px #130e2944}
+ #entry960::backdrop{background:#151329dc;backdrop-filter:blur(8px)}
+ #entry960 .crest{padding:25px 20px 20px;text-align:center;background:radial-gradient(ellipse at 70% 0%,#574065,transparent 75%),#211d37;color:white}
+ #entry960 img{border-radius:20px;display:block;margin:auto auto 10px}
+ #entry960 h2{color:white;font:700 33px Georgia;margin:5px 0;letter-spacing:-1px}
+ #entry960 h2 span{color:#ffac6e}
+ #entry960 p{font-size:14px;line-height:1.45;margin:6px 0 0;color:#e5dce9}
+ #entry960 .inner{padding:20px 26px 23px}
+ #entry960 button,#accountLinks button{display:block;width:100%;margin:7px 0;padding:12px;border-radius:12px}
+ #entry960 .orange,#accountLinks .orange{background:#a44b22;color:white;border:1px solid #a44b22}
+ #entry960 .orange:hover,#accountLinks .orange:hover{background:#883916}
+ #entry960 .bare{background:transparent;color:var(--accent);border:0;font-size:14px;margin:0}
+ #entry960 label{display:block;color:var(--ink);font-size:14px;margin:0 0 12px}
+ #entry960 input{width:100%;margin-top:5px;padding:11px;font-size:16px}
+ #entry960 label.stay{display:flex;align-items:center;gap:8px;font-size:13px}
+ #entry960 input[type=checkbox]{width:18px;height:18px;margin:0;accent-color:#a44b22}
+ #entry960 small{font-size:12px;color:var(--muted);line-height:1.45;display:block}
+ #entry960 h3{margin:0 0 15px}
+ #entryNote:not(:empty){font-size:14px;padding:10px 12px;margin:8px 0;background:var(--shade);border-left:3px solid #e28241;border-radius:6px}
+ #entry960 fieldset{margin:0;padding:0;border:0;min-width:0}
+ #access960{font-size:13px;color:var(--ink);background:var(--paper);padding:9px 12px;max-width:43vw;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+ body:not(.atHome) #access960{display:none}
+ @media(max-width:480px){#entry960 .inner{padding:16px 18px}#entry960 .crest{padding:17px}#entry960 h2{font-size:29px}#access960{max-width:33vw;padding:8px;font-size:12px}}
+ @media(max-height:700px){#entry960 img,#entry960 .crest p{display:none}#entry960 .crest{padding:9px}#entry960 .inner{padding-top:12px}}
+ `
+ document.head.append(style)
+ $('styleBtn').insertAdjacentHTML('beforebegin','<button id="access960">Mon compte</button>')
+ $('auth').hidden=true
+ $('auth').insertAdjacentHTML('afterend','<div id="accountLinks"><button id="enter960" class="orange">Se connecter</button><button id="create960">Créer un compte</button></div>')
+ document.body.insertAdjacentHTML('beforeend',`<dialog id="entry960" aria-labelledby="entryTitle">
+ <div class="crest"><img alt="" width="68" height="68" src="./knight-192.png"><h2 id="entryTitle">Cavalier <span>960</span></h2><p id="entrySub">960 positions de départ. À toi de jouer.</p></div>
+ <div class="inner">
+ <div id="entryChoice"><button class="orange" id="signup960">Créer un compte</button><button id="signin960">Se connecter</button></div>
+ <form id="form960" hidden><fieldset id="fields960">
+ <h3 id="formTitle"></h3>
+ <label>Pseudo<input id="nick960" name="username" required autocomplete="username" autocapitalize="none" spellcheck="false" minlength="3" maxlength="20" pattern="[A-Za-z0-9_\\-]{3,20}"></label>
+ <small id="nickRule">3 à 20 caractères · lettres non accentuées, chiffres, tiret ou _</small>
+ <label>Mot de passe<input id="secret960" name="password" type="password" required minlength="8" maxlength="128" placeholder="8 caractères minimum" autocomplete="current-password"></label>
+ <label id="repeatLabel">Confirmer le mot de passe<input id="repeat960" type="password" autocomplete="new-password" maxlength="128"></label>
+ <label class="stay"><input id="stay960" type="checkbox">Rester connecté 7 jours sur cet appareil</label>
+ <button class="orange" id="submit960" type="submit">Se connecter</button>
+ <button type="button" class="bare" id="switch960"></button></fieldset></form>
+ <div id="account960" hidden><h3 id="identity960"></h3><button id="openProfile960" class="orange">Mon profil</button><button id="end960">Se déconnecter</button></div>
+ <div role="status" id="entryNote"></div>
+ <button id="guest960" class="bare">Continuer comme invité</button>
+ <small id="guestHint">En invité, joue à deux ou contre Maia et accède à l’entraînement. Un compte est nécessaire pour jouer en ligne.</small>
+ </div></dialog>`)
+ const dialog=$('entry960'),form=$('form960'),pass=$('secret960'),repeat=$('repeat960')
+ let busy=false,register=false
+ function seen(){try{localStorage.setItem('c960.welcome','1')}catch{}}
+ function clear(){pass.value='';repeat.value='';txt('entryNote','')}
+ function done(){clear();form.reset();dialog.close()}
+ function display(page){
+ clear()
+ const account=page==='account',sign=page==='login'||page==='register'
+ register=page==='register'
+ show('entryChoice',page==='welcome');show('form960',sign);show('account960',account)
+ show('guestHint',!account);show('repeatLabel',register);show('nickRule',register)
+ repeat.disabled=!register;repeat.required=register
+ pass.autocomplete=register?'new-password':'current-password'
+ txt('entrySub',account?'Espace joueur':'960 positions de départ. À toi de jouer.')
+ txt('identity960',me||'Session enregistrée')
+ txt('guest960',account?'Fermer':'Continuer comme invité')
+ txt('formTitle',register?'Créer un compte':'Se connecter')
+ txt('submit960',register?'Créer mon compte':'Se connecter')
+ txt('switch960',register?'Déjà un compte ? Se connecter':'Créer un compte')
+ if(!dialog.open)dialog.showModal()
+ dialog.scrollTop=0
+ if(sign)$('nick960').focus()
+ }
+ function paint(){
+ txt('access960',session?(me||'Mon compte'):'Connexion')
+ $('access960').title=session?'Mon compte et déconnexion':'Se connecter ou créer un compte'
+ $('auth').hidden=true
+ }
+ function lock(v){
+ busy=v;$('fields960').disabled=v;$('guest960').disabled=v;$('end960').disabled=v;$('openProfile960').disabled=v
+ }
+ async function request(a,data={},token=''){
+ const headers={'Content-Type':'application/json','X-C960':'1'}
+ if(token)headers.Authorization='Bearer '+token
+ const r=await fetch(endpoint,{method:'POST',headers,body:JSON.stringify({a,...data}),signal:AbortSignal.timeout(90000),referrerPolicy:'no-referrer'})
+ if(!r.ok)throw Error()
+ return r.json()
+ }
+ function forget(){
+ remember('');me='';net={};hiddenGame=''
+ $('messages').replaceChildren();$('offers').replaceChildren();$('waiting').replaceChildren()
+ $('chat').querySelector('input').value='';$('friend').value=''
+ if(mode==='online'){connection.textContent='';reset()}
+ paint()
+ }
+ async function logout(){
+ if(busy||live())return
+ if(pending){toast('Une synchronisation est en cours. Réessaie dans un instant.');return}
+ const old=session
+ lock(true);pending='logout'
+ let revoked=false
+ try{
+ forget();done();seen()
+ if(old)revoked=!!(await request('logout',{},old)).guest
+ }catch{}finally{
+ pending=false;lock(false)
+ toast(revoked?'Déconnexion réussie.':'Session effacée sur cet appareil. Serveur injoignable.')
+ }
+ }
+ click('end960',logout);click('logout',logout)
+ click('access960',()=>display(session?'account':'welcome'))
+ click('openProfile960',()=>{done();$('profile').click()})
+ for(const id of ['enter960','signin960'])click(id,()=>display('login'))
+ for(const id of ['create960','signup960'])click(id,()=>display('register'))
+ click('switch960',()=>display(register?'login':'register'))
+ click('guest960',()=>{seen();done();if(mode==='online'&&!session&&!live()&&!net.q)hub.home(true)})
+ dialog.oncancel=e=>{if(busy)e.preventDefault();else{seen();clear();form.reset()}}
+ form.onsubmit=async e=>{
+ e.preventDefault()
+ if(busy)return
+ if(register&&pass.value!==repeat.value){txt('entryNote','Les mots de passe ne correspondent pas.');repeat.focus();return}
+ if(!navigator.onLine){txt('entryNote','Connexion Internet nécessaire. Tu peux continuer comme invité.');return}
+ const n=$('nick960').value.trim(),keep=$('stay960').checked
+ lock(true);txt('entryNote',register?'Création du compte…':'Connexion…')
+ const timer=setTimeout(()=>txt('entryNote','Le serveur démarre. Cela peut prendre une minute.'),3500)
+ try{
+ const v=await request(register?'register':'login',{n,p:pass.value})
+ if(v.error){txt('entryNote',v.error);return}
+ if(!v.session||!v.n)throw Error()
+ const saved=remember(v.session,keep)
+ me=v.n;net={v:v.v,release:v.release};hiddenGame='';seen();done();paint()
+ if(mode==='online'||v.q||v.g&&!v.g.result){
+ if(mode==='local')localGame={g,setup,ply,flip}
+ mode='online';hub.home(false);reset();api('state')
+ }
+ toast(keep&&!saved?'Connecté pour cette session seulement. Stockage indisponible.':'Bienvenue, '+me+' !')
+ }catch{txt('entryNote','Serveur indisponible. Réessaie ou continue comme invité.')}
+ finally{clearTimeout(timer);lock(false)}
+ }
+ async function restore(){
+ const old=session
+ try{
+ const v=await request('state',{},old)
+ if(session!==old||mode==='online'||busy)return
+ if(v.guest){forget();toast('Session expirée. Reconnecte-toi pour jouer en ligne.');return}
+ if(v.n){me=v.n;paint();if((v.q||v.g&&!v.g.result)&&setup&&document.body.classList.contains('atHome')&&!document.querySelector('dialog[open]'))$('online').click()}
+ }catch{}
+ }
+ window.addEventListener('storage',e=>{
+ if(e.key!==accountKey||!e.oldValue||e.oldValue!==session)return
+ forget();toast('Session fermée dans un autre onglet.')
+ })
+ paint()
+ if(session){seen();if(mode!=='online')restore()}
+ else{let first=true;try{first=!localStorage.getItem('c960.welcome')}catch{}if(first)display('welcome')}
+ return paint
 }
