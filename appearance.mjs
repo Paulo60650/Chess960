@@ -107,11 +107,13 @@ const shapes={
 }
 function vectorRules(){
  let rules=''
- for(const [role,shape] of Object.entries(shapes))for(const color of ['white','black'])for(const kind of ['line','brass']){
+ for(const [role,shape] of Object.entries(shapes))for(const color of ['white','black'])for(const kind of ['line','brass','ice','ruby']){
  const white=color==='white',accent=kind==='brass'
- const fill=white?(accent?'#ffe9b7':'#ffffff'):(accent?'#422818':'#162238')
+ const extra=kind==='ice'||kind==='ruby'
+ const fill=extra?(kind==='ice'?(white?'#d8fbff':'#103267'):(white?'#fff5cd':'#8c1132')):white?(accent?'#ffe9b7':'#ffffff'):(accent?'#422818':'#162238')
  const ink=white?'#20252a':accent?'#f4c274':'#ecf1f5'
- const svg='<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48"><g fill="'+fill+'" stroke="'+ink+'" color="'+ink+'" stroke-width="2" stroke-linejoin="round" stroke-linecap="round">'+shape+'<path d="M12 36H36L40 42H8Z"/>'+(accent?'<path stroke="#b37c33" d="M13 39H35"/>':'')+'</g></svg>'
+ let svg='<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48"><g fill="'+fill+'" stroke="'+ink+'" color="'+ink+'" stroke-width="2" stroke-linejoin="round" stroke-linecap="round">'+shape+'<path d="M12 36H36L40 42H8Z"/>'+(accent?'<path stroke="#b37c33" d="M13 39H35"/>':'')+'</g></svg>'
+ if(extra)svg=svg.replace('<g fill=',(kind==='ice'?'<path fill="'+fill+'" stroke="'+ink+'" d="M24 1L46 24L24 47L2 24Z" opacity=".8"/>':'<circle cx="24" cy="24" r="23" stroke="'+ink+'" fill="'+fill+'"/>')+'<g transform="translate(6 6) scale(.75)" fill=')
  rules+='html[data-men="'+kind+'"] .cg-wrap piece.'+role+'.'+color+'{background-image:url("data:image/svg+xml,'+encodeURIComponent(svg)+'")}'
  }
  return rules
@@ -125,7 +127,7 @@ export function appearance(){
  const root=document.documentElement,board=id('board'),s={...initial}
  try{
  const v=JSON.parse(localStorage.getItem(styleKey))
- if(v&&['classic','line','brass'].includes(v.men)&&[v.light,v.dark].every(x=>/^#[0-9a-f]{6}$/i.test(x))){
+ if(v&&['classic','line','brass','ice','ruby'].includes(v.men)&&[v.light,v.dark].every(x=>/^#[0-9a-f]{6}$/i.test(x))){
  for(const k in s)if(typeof v[k]===typeof s[k])s[k]=v[k]
  if(!v.brand&&v.theme==='Original')Object.assign(s,{theme:initial.theme,light:initial.light,dark:initial.dark})
  }
@@ -147,7 +149,10 @@ export function appearance(){
  <div class="body">
  <h3>Interface</h3><div class="row"><button id="day">Clair</button><button id="night">Sombre</button></div>
  <h3>Style des pièces</h3><div class="row"><button id="classic">Classique</button><button id="line">Graphique</button><button id="brass">Ambre</button></div>
- <div id="choices"></div>
+ <div class="row"><button id="ice">Glacier</button><button id="ruby">Rubis</button></div>
+ <h3>Mouvement et son</h3><div class="row"><label>Animation<select id="motion"><option value="190">Normale</option><option value="100">Rapide</option><option value="340">Douce</option><option value="0">Aucune</option></select></label>
+ <label>Sonorité<select id="toneSet"><option value="sine">Cristal</option><option value="triangle">Bois</option><option value="soft">Velours</option><option value="mute">Silence</option></select></label></div>
+ <label>Volume<input id="gain960" type="range" min="0" max="100" step="5"></label><div id="choices"></div>
  <h3>Couleurs personnalisées</h3><div class="row"><label>Cases claires<input id="lightCase" type="color"></label><label>Cases foncées<input id="darkCase" type="color"></label></div>
  <small id="saved">Préférences enregistrées sur cet appareil.</small>
  <button id="factory">Réglages d’origine</button></div></dialog>`)
@@ -180,7 +185,7 @@ export function appearance(){
  document.querySelector('meta[name=theme-color]')?.setAttribute('content',s.night?'#121129':'#f8f6f3')
  id('selection').textContent=s.theme+'  ·  '+s.light.toUpperCase()+'  /  '+s.dark.toUpperCase()
  for(const [n,b] of buttons)pressed(b,n===s.theme)
- for(const k of ['classic','line','brass'])pressed(id(k),s.men===k)
+ for(const k of ['classic','line','brass','ice','ruby'])pressed(id(k),s.men===k)
  pressed(id('night'),s.night);pressed(id('day'),!s.night)
  if(s.volume&&!scene){
  try{scene=create3D(board,id('threeView'),s)}
@@ -198,8 +203,15 @@ export function appearance(){
  id('done').onclick=()=>dialog.close()
  dialog.onclick=e=>{if(e.target===dialog){const r=dialog.getBoundingClientRect();if(e.clientX<r.left||e.clientX>r.right||e.clientY<r.top||e.clientY>r.bottom)dialog.close()}}
  for(const k of ['light','dark'])id(k+'Case').oninput=e=>{s.theme='Personnalisé';s[k]=e.target.value;apply()}
- for(const k of ['classic','line','brass'])id(k).onclick=()=>{s.men=k;apply()}
+ for(const k of ['classic','line','brass','ice','ruby'])id(k).onclick=()=>{s.men=k;apply()}
  id('night').onclick=()=>{s.night=true;apply()};id('day').onclick=()=>{s.night=false;apply()}
+ for(const [k,d] of [['motion','190'],['toneSet','sine'],['gain960','65']]){
+ const input=id(k);input.value=d
+ try{input.value=localStorage.getItem('c960.'+k)??d}catch{}
+ input.oninput=()=>{board[k]=input.value;try{localStorage.setItem('c960.'+k,input.value)}catch{}}
+ input.oninput()
+ id('factory').addEventListener('click',()=>{input.value=d;input.oninput()})
+ }
  id('factory').onclick=()=>{Object.assign(s,initial);scene?.reset();apply()}
  apply()
 }
@@ -345,10 +357,10 @@ function create3D(board,host,s){
  function refresh(){
  if(host.hidden||board.children.length!==64)return
  coordinates()
- const brass=s.men==='brass',flat=s.men==='line'
- colors[0].color.set(brass?0xffd995:flat?0xffffff:0xfff4df)
- colors[1].color.set(brass?0x4d2717:flat?0x132448:0x242933)
- for(const m of colors){m.metalness=brass?.48:.1;m.roughness=brass?.29:.48}
+ const ice=s.men==='ice',ruby=s.men==='ruby',brass=s.men==='brass',flat=s.men==='line'
+ colors[0].color.set(ice?0xccfaff:ruby?0xfff0b2:brass?0xffd995:flat?0xffffff:0xfff4df)
+ colors[1].color.set(ice?0x184085:ruby?0x9e1234:brass?0x4d2717:flat?0x132448:0x242933)
+ for(const m of colors){m.metalness=brass||ruby?.48:.1;m.roughness=brass||ice?.29:.48}
  for(let i=0;i<64;i++){
  const el=board.children[i],has=c=>el.classList.contains(c),elPiece=el.querySelector('piece')
  const tint=has('check')?'#e74747':has('pre')?'#bc89fa':has('sel')?'#ffb239':has('last')?(has('dark')?'#efb34d':'#e9df87'):has('dark')?s.dark:s.light
@@ -357,8 +369,8 @@ function create3D(board,host,s){
  if(grabbed!==i)p.position.set(i%8-3.5,.035,(i>>3)-3.5)
  p.visible=!!elPiece
  if(elPiece){
- const role=elPiece.classList[0],black=elPiece.classList.contains('black'),key=role+flat
- if(!geoCache.has(key))geoCache.set(key,model(role,flat?8:32))
+ const role=elPiece.classList[0],black=elPiece.classList.contains('black'),key=role+s.men
+ if(!geoCache.has(key))geoCache.set(key,model(role,ice?5:ruby?16:flat?8:32).scale(ruby?1.08:1,ruby?.82:1,ruby?1.08:1))
  p.geometry=geoCache.get(key);p.material=colors[+black]
  p.position.y=has('sel')?.145:.035
  p.rotation.y=role==='knight'?(black!==board.children[0].dataset.sq.startsWith('h')?-2.65:.49):0
@@ -381,7 +393,7 @@ function create3D(board,host,s){
  const paths=shifts.map(([a,b])=>[idx(a),idx(b)])
  const start=performance.now()
  function tick(){
- const f=Math.max(0,1-(performance.now()-start)/195)**2
+ const f=Math.max(0,1-(performance.now()-start)/Math.max(1,Number(board.motion||190)))**2
  for(const [a,b] of paths){
  if(grabbed===b)continue
  men[b].position.lerpVectors(cells[b].position,cells[a].position,f)
