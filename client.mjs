@@ -219,7 +219,7 @@ function render(){
  })
  let e=$('moves').querySelector('.on');if(e)$('moves').scrollTop=e.offsetTop-$('moves').offsetTop-52
  $('prev').disabled=$('first').disabled=!ply;$('next').disabled=$('last').disabled=ply===g.moves.length
- board();clocks();analyze();updateMaia()
+ board();clocks();analyze();updateMaia();school.sync()
 }
 function go(i){ply=i;sel=null;claim=false;render()}
 function preview(n){if(!Number.isInteger(n)||n<0||n>959)return;g=fresh(n);$('num').value=n;go(0)}
@@ -363,5 +363,361 @@ club=createClub(()=>({mode,setup,g,ply,flip,me,session,net,hosted,endpoint,live:
  go(0)
  }
 })
+const school=academy()
 refresh()
 render()
+function academy(){
+ const style=document.createElement('style')
+ style.textContent=`
+ #lab{padding:0;width:min(650px,96vw);max-height:92dvh;background:var(--paper);color:var(--ink);border:1px solid var(--line);border-radius:18px}
+ #lab::backdrop{background:#12112aba}
+ #lab .strip,#academyBar{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin:10px 0}
+ #lab .tabs{position:sticky;top:0;background:var(--paper);padding:12px;border-bottom:1px solid var(--line);z-index:2;margin:0}
+ #lab button:not(.sq),#academyBar button,#report{font-size:13px;padding:9px 10px}
+ #lab .strip>*,#academyBar button{flex:1}
+ #lab .strip #dismiss{flex:0 0 36px}
+ #labBody{padding:16px 18px 22px}
+ #labBody h2{font:750 22px system-ui;margin:0 0 10px}
+ #labBody p{font-size:14px;line-height:1.55;margin:9px 0}
+ #lab small{color:var(--muted);display:block;line-height:1.5}
+ #lab button.hot,#academyBar button.hot,#report{background:#a44b22;color:white;border:1px solid #a44b22}
+ #lab button.hot:hover,#academyBar button.hot:hover,#report:hover{background:#893815}
+ #labBoard{display:grid;grid-template-columns:repeat(8,1fr);margin:12px auto;width:min(100%,45dvh,385px);aspect-ratio:1;border-radius:8px;overflow:hidden}
+ #labBoard .sq{padding:0}
+ #labBoard .sel{background:#ffaf50}
+ #labBoard .answer{box-shadow:inset 0 0 0 4px #a44b22}
+ #lab .grid960{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:5px}
+ #lab .grid960 button{padding:6px 2px;font-size:12px}
+ #lab .grid960 span{display:block;font:15px Georgia;letter-spacing:-1px}
+ #lab .panel{border-radius:12px;background:var(--shade);padding:12px;margin:10px 0;line-height:1.6}
+ #lab progress,#report{width:100%;margin:7px 0;accent-color:#c06128}
+ #lab .curve{width:100%;height:94px;background:linear-gradient(#fff 50%,#34314d 50%);border-radius:9px;border:1px solid var(--line);cursor:crosshair}
+ #lab .movegrid{display:grid;grid-template-columns:1fr 1fr;gap:5px}
+ #lab .movegrid button{text-align:left}
+ #lab .loss{border-left:4px solid #dc6531}
+ #lab .mist{border-left:4px solid #e8ab41}
+ #lab .tabs button{padding:9px 4px}
+ #lab select,#lab input{width:100%}
+ @media(max-width:440px){#labBody{padding:10px}#lab .grid960{grid-template-columns:1fr 1fr}#lab .tabs{padding:8px;gap:4px}#lab .tabs button{font-size:12px}}
+ `
+ document.head.append(style)
+ $('status').insertAdjacentHTML('beforebegin','<div id="academyBar"><button id="daily" class="hot">Du jour</button><button id="explore">960 positions</button><button id="practice">Entraînement</button></div>')
+ $('moves').insertAdjacentHTML('beforebegin','<button id="report" hidden>Bilan Stockfish</button>')
+ document.body.insertAdjacentHTML('beforeend','<dialog id="lab" aria-label="Académie Chess960"><div class="strip tabs"><button>Explorer</button><button>Roque</button><button>Puzzles</button><button>Bilan</button><button id="dismiss" aria-label="Fermer">×</button></div><div id="labBody"></div></dialog>')
+ const lab=$('lab'),body=$('labBody'),tabs=[...lab.querySelector('.tabs').children]
+ const read=(k,d)=>{try{return JSON.parse(localStorage.getItem('c960.'+k))??d}catch{return d}}
+ const save=(k,d)=>{try{localStorage.setItem('c960.'+k,JSON.stringify(d))}catch{toast('Espace insuffisant pour la progression.')}}
+ const el=(tag,text,cls='',host=body)=>{const a=document.createElement(tag);a.className=cls;if(text!=null)a.textContent=text;host.append(a);return a}
+ const btn=(title,f,host=body,cls='')=>{let b=el('button',title,cls,host);b.onclick=f;return b}
+ const strip=()=>el('div',null,'strip'),note=t=>el('p',t),small=t=>el('small',t)
+ const day=()=>{const d=new Date();return (Math.floor(Date.UTC(d.getFullYear(),d.getMonth(),d.getDate())/86400000)*137+17)%960}
+ let chosen=day(),tab=-1,pool=read('puzzles',[]),done=new Set(read('done',[])),scores=read('eval10',{}),filter=false
+ const figurines=r=>r.replace(/./g,x=>({R:'♖',B:'♗',Q:'♕',K:'♔',N:'♘'})[x])
+ const labels=['Excellent','Bon','Imprécision','Erreur','Gaffe']
+ const fmt=x=>Math.abs(x)>=99000?(x>0?'Mat blanc':'Mat noir'):(x>0?'+':'')+(x/100).toFixed(2)
+ let job=null,last='',summary=null,selected=0,tried='',finishedId='',match=null
+ function stop(){
+ if(job){job.w.terminate();clearTimeout(job.timer);job=null}
+ }
+ function evaluate(game,end,fail,progress=()=>{}){
+ stop()
+ let w
+ try{w=new Worker(js)}catch{return fail()}
+ const task=job={w},all=[]
+ function error(){if(task===job){stop();fail()}}
+ function send(cmd){w.postMessage(cmd)}
+ function next(){
+ clearTimeout(task.timer)
+ if(all.length===game.fens.length){stop();end(all);return}
+ const i=all.length,b=load(game.fens[i]),sign=b.turn==='white'?1:-1
+ if(b.isEnd()){all.push({v:b.isCheckmate()?-sign*100000:0,lines:[]});next();return}
+ const lines=[]
+ task.timer=setTimeout(error,35000)
+ w.onmessage=({data:s})=>{
+ if(task!==job||typeof s!=='string')return
+ if(s.startsWith('bestmove')){
+ if(!lines[0])return error()
+ all.push({v:lines[0].v,lines:lines.filter(Boolean)})
+ progress(all.length);next();return
+ }
+ const m=s.match(/multipv (\d+) score (cp|mate) (-?\d+).* pv (.+)/)
+ if(!m)return
+ const x=b.clone(),seq=[],moves=[]
+ for(const u of m[4].trim().split(' ').slice(0,6)){
+ const mv=parseUci(u)
+ if(!mv||!x.isLegal(mv))break
+ moves.push(san.makeSan(x,mv));seq.push(u);x.play(mv)
+ }
+ if(seq.length)lines[+m[1]-1]={u:seq[0],text:moves.join(' '),v:sign*(m[2]==='mate'?Math.sign(+m[3])*(100000-Math.abs(+m[3])):+m[3])}
+ }
+ send('position fen '+initial(game.n)+(i?' moves '+game.uci.slice(0,i).join(' '):''))
+ send('go depth 10')
+ }
+ task.timer=setTimeout(error,35000)
+ w.onerror=error
+ w.onmessage=({data:s})=>{if(s==='uciok'){
+ send('setoption name UCI_Chess960 value true');send('setoption name MultiPV value 2');next()
+ }}
+ send('uci')
+ }
+ function boardView(b,act,flip=false,show=[]){
+ const grid=el('div',null,'cg-wrap');grid.id='labBoard'
+ let from=null
+ function draw(){
+ grid.replaceChildren()
+ for(let i=0;i<64;i++){
+ const k=flip?i^7:i^56,p=b.board.get(k),sq=makeSquare(k)
+ const cell=btn('',()=>{
+ if(!act)return
+ if(from===null){if(p?.color===b.turn){from=k;draw()}return}
+ const a=from;from=null
+ if(a!==k)act(a,k,draw)
+ draw()
+ },grid,'sq'+((i%8+(i>>3))%2?' dark':'')+(from===k?' sel':'')+(show.includes(k)?' answer':''))
+ cell.setAttribute('aria-label',sq+(p?' '+p.role+' '+p.color:''))
+ if(p)el('piece',null,p.color+' '+p.role,cell)
+ if(i%8===0)el('i',sq[1],'',cell)
+ if(i>=56)el('i',sq[0],'file',cell)
+ }
+ }
+ draw();return grid
+ }
+ function open(n){
+ if(live()||net.q||loading||pending&&pending!=='state'||mode==='local'&&!setup&&!g.result)return toast('Termine la partie ou annule la recherche avant l’entraînement.')
+ if(tab===0&&job?.preview)stop()
+ tab=n;tabs.slice(0,4).forEach((a,i)=>a.className=i===n?'on':'')
+ if(!lab.open)lab.showModal()
+ body.replaceChildren();lab.scrollTop=0
+ ;[explorer,castle,puzzles,report][n]()
+ }
+ function explorer(){
+ const today=day()
+ el('h2',(today===chosen?'Position du jour':'Position')+' · N° '+chosen)
+ const bar=strip()
+ btn('‹',()=>pick((chosen+959)%960),bar)
+ const input=el('input',null,'',bar);input.type='number';input.min=0;input.max=959;input.value=chosen;input.setAttribute('aria-label','Position de 0 à 959')
+ input.onchange=()=>{if(input.value&&input.checkValidity())pick(Number(input.value))}
+ btn('›',()=>pick((chosen+1)%960),bar)
+ btn('Du jour',()=>pick(today),bar)
+ boardView(load(initial(chosen)))
+ const line=el('div',scores[chosen]||'Évaluation du point de vue des Blancs','panel')
+ const row=strip()
+ btn('Jouer',()=>{
+ lab.close()
+ if(mode==='study'){
+ if(localGame&&!localGame.setup&&!localGame.g.result&&!confirm('Remplacer ta partie locale en cours ?'))return
+ mode='local';localGame=null
+ }
+ reset();preview(chosen)
+ if(mode==='online')$('pick').value='chosen'
+ $('start').scrollIntoView({block:'center'})
+ },row,'hot')
+ const ev=btn('Évaluer',()=>{
+ ev.disabled=true;line.textContent='Stockfish 17.1 · Calcul…'
+ evaluate(fresh(chosen),a=>{
+ const t=fmt(a[0].v)+' · '+a[0].lines[0].text
+ scores[chosen]=t;save('eval10',scores);line.textContent=t;ev.disabled=false
+ },()=>{line.textContent='Calcul indisponible. Réessaie.';ev.disabled=false})
+ if(job)job.preview=true
+ },row)
+ if(job&&!job.preview){ev.disabled=true;ev.id='pendingEval';ev.textContent='Bilan en cours…'}
+ btn('Roquer',()=>open(1),row)
+ small('Stockfish · profondeur 10. Les positions évaluées sont mémorisées ici.')
+ el('h3',done.size+' / 960 positions jouées')
+ const p=el('progress');p.max=960;p.value=done.size
+ small('Parties terminées sur cet appareil, y compris les parties en ligne ouvertes dans l’historique.')
+ const menu=strip()
+ btn(filter?'Toutes les positions':'À découvrir',()=>{filter=!filter;open(0)},menu,filter?'on':'')
+ const list=Array.from({length:960},(_,i)=>i).filter(i=>!filter||!done.has(i))
+ let page=Math.max(0,Math.floor(list.indexOf(chosen)/24))
+ const prev=btn('‹',()=>{page--;fill()},menu),index=el('small',null,'',menu),next=btn('›',()=>{page++;fill()},menu)
+ const grid=el('div',null,'grid960')
+ function fill(){
+ grid.replaceChildren();prev.disabled=!page;next.disabled=(page+1)*24>=list.length
+ index.textContent=list.length?(page+1)+' / '+Math.ceil(list.length/24):'Terminé'
+ for(const n of list.slice(page*24,page*24+24)){
+ const b=btn((done.has(n)?'✓ ':'')+'N° '+n+(scores[n]?' '+scores[n].split(' ')[0]:''),()=>pick(n),grid,n===chosen?'on':'')
+ el('span',figurines(rank(n)),'',b)
+ }
+ }
+ fill()
+ }
+ function pick(n){chosen=n;open(0)}
+ let right=true,black=false
+ function castle(){
+ const r=rank(chosen),k=r.indexOf('K'),t=right?r.lastIndexOf('R'):r.indexOf('R'),base=black?56:0
+ const pieces=[...r].map((x,i)=>i===t||i===k?x:'1').join('').replace(/1+/g,s=>s.length)
+ const fen=(black?pieces.toLowerCase()+'/8/8/8/8/8/PPPPPPPP/4K3 b ':'4k3/pppppppp/8/8/8/8/8/'+pieces+' w ')+(black?'kq':'KQ')[right?0:1]+' - 0 1'
+ const b=load(fen)
+ el('h2','Roque · N° '+chosen)
+ const bar=strip()
+ btn('Petit',()=>{right=true;open(1)},bar,right?'on':'')
+ btn('Grand',()=>{right=false;open(1)},bar,right?'':'on')
+ btn(black?'Noirs':'Blancs',()=>{black=!black;open(1)},bar)
+ note('Position simplifiée. Touche le roi, puis la tour du '+(right?'petit':'grand')+' roque.')
+ let won=false
+ boardView(b,(from,to)=>{
+ if(won)return
+ const m={from,to}
+ if(from!==base+k||to!==base+t||!b.isLegal(m)){msg.textContent='Réessaie en partant du roi vers la tour.';return}
+ b.play(m);won=true
+ msg.textContent='Bravo ! Roi en '+makeSquare(base+(right?6:2))+', tour en '+makeSquare(base+(right?5:3))+'.'
+ },black)
+ const msg=el('div','Le roi ne peut pas être en échec ni traverser ou atteindre une case attaquée.','panel')
+ btn('Autre exercice',()=>{chosen=Math.floor(Math.random()*960);right=!right;open(1)},body,'hot')
+ }
+ function puzzleCard(q,next,record=false){
+ const b=load(q.fen),target=parseUci(q.u),marks=[]
+ let solved=false
+ note(name(b.turn)+' au trait · Trouve le premier choix de Stockfish.')
+ const grid=boardView(b,(from,to,paint)=>{
+ if(solved)return
+ const m={from,to}
+ if(target.promotion&&target.from===from&&target.to===to){
+ $('coachPromo')?.remove();const tray=strip();tray.id='coachPromo'
+ for(const [role,title] of [['queen','Dame'],['rook','Tour'],['knight','Cavalier'],['bishop','Fou']])btn(title,()=>{tray.remove();test({...m,promotion:role});paint()},tray)
+ return
+ }
+ test(m)
+ },b.turn==='black',marks)
+ function test(m){
+ if(solved)return
+ if(!b.isLegal(m)||!b.dests(m.from).has(m.to)){msg.textContent='Ce coup est illégal. Réessaie.';return}
+ if(m.from!==target.from||m.to!==target.to||m.promotion!==target.promotion){msg.textContent=san.makeSan(b,m)+' est légal. Cherche le coup préféré du moteur.';return}
+ b.play(m);solved=true;msg.textContent='Bravo ! '+q.line
+ if(record){q.solved=true;save('puzzles',pool)}
+ }
+ const msg=el('div','Sélectionne la pièce puis sa destination. Pour roquer, touche le roi puis la tour.','panel')
+ const row=strip()
+ btn('Indice',()=>{if(!solved)msg.textContent='Départ en '+makeSquare(target.from)},row)
+ btn('Solution',()=>{if(!solved){solved=true;msg.textContent=q.line;for(const k of [target.from,target.to])grid.children[b.turn==='black'?k^7:k^56].classList.add('answer')}},row)
+ btn('Suivant',next,row,'hot')
+ }
+ let pi=0
+ function puzzles(){
+ el('h2','Mes puzzles')
+ if(!pool.length){note('Les imprécisions, erreurs et gaffes de tes parties analysées deviennent des exercices ici. Ouvre une partie terminée dans Historique, puis choisis Bilan Stockfish.');return}
+ pi%=pool.length
+ const q=pool[pi]
+ small(pool.filter(p=>p.solved).length+' résolus sur '+pool.length+' · Exercice '+(pi+1)+' · Position '+q.n)
+ puzzleCard(q,()=>{pi++;open(2)},true)
+ }
+ function summarize(game,a){
+ const moves=game.moves.map((s,i)=>{
+ const best=a[i].lines[0],sign=i%2?-1:1
+ const val=x=>Math.max(-1200,Math.min(1200,x))
+ const loss=game.uci[i]===best.u?0:Math.max(0,sign*(val(a[i].v)-val(a[i+1].v)))
+ const grade=loss<15?0:loss<50?1:loss<100?2:loss<200?3:4
+ return {i,s,grade,loss,accuracy:100*Math.exp(-loss/160),q:{fen:game.fens[i],n:game.n,u:best.u,line:best.text}}
+ })
+ const side=game.bot?(game.bot==='white'?1:0):game.players?.indexOf(me)??-1
+ for(const m of moves)if(m.grade>=2&&(side<0||m.i%2===side)&&!pool.some(x=>x.fen===m.q.fen))pool.unshift(m.q)
+ pool=pool.slice(0,100);save('puzzles',pool)
+ selected=moves.reduce((x,y)=>x.loss>=y.loss?x:y).i
+ return {moves,a,n:game.n,side}
+ }
+ const status=()=>{if($('pendingEval')){$('pendingEval').disabled=false;$('pendingEval').textContent='Évaluer'};if(lab.open&&tab===3)open(3)}
+ function start(game){
+ if(!game.moves.length)return
+ last=game.id||game.localId||game.uci.join(' ')
+ summary=null;tried='Préparation de Stockfish…';selected=0
+ const copy=structuredClone(game)
+ evaluate(copy,a=>{
+ try{summary=summarize(copy,a);tried='';$('report').textContent='Voir le bilan Stockfish'}
+ catch{tried='Impossible de lire cette partie.'}
+ status()
+ },()=>{tried='Calcul interrompu. Tu peux relancer le bilan.';$('report').textContent='Relancer le bilan';status()},i=>{
+ tried='Analyse · '+i+' / '+copy.fens.length
+ $('report').textContent=tried
+ if(lab.open&&tab===3&&$('labProgress'))$('labProgress').textContent=tried
+ })
+ }
+ function report(){
+ el('h2','Coach Stockfish')
+ if(!summary){
+ const line=note(tried||'Termine une partie ou sélectionne une partie dans Historique pour obtenir ton bilan.');line.id='labProgress'
+ if(job)btn('Arrêter',()=>{stop();tried='Analyse arrêtée';$('report').textContent='Relancer le bilan';open(3)})
+ else if(!setup&&g.moves.length&&(mode==='study'||g.result))btn('Analyser la partie',()=>{start(g);open(3)},body,'hot')
+ return
+ }
+ const {moves,a,n}=summary,m=moves[selected],lines=a[selected].lines
+ small('Position '+n+' · Stockfish 17.1 Lite · profondeur 10 · précision estimée')
+ const bar=strip()
+ for(const side of [0,1]){
+ const ms=moves.filter(x=>x.i%2===side)
+ const avg=ms.length?Math.round(ms.reduce((v,x)=>v+x.accuracy,0)/ms.length)+' %':'—'
+ const card=el('div',null,'panel',bar)
+ el('strong',(side?'Noirs':'Blancs')+' · '+avg,'',card)
+ el('small',labels.map((l,i)=>l+' × '+ms.filter(x=>x.grade===i).length).join(' · '),'',card)
+ }
+ const pts=a.map((r,i)=>[i*500/moves.length,50-46*Math.tanh(r.v/400)])
+ const chart=el('div')
+ chart.innerHTML='<svg class="curve" role="img" aria-label="Évaluation, avantage blanc vers le haut" viewBox="0 0 500 100" preserveAspectRatio="none"><polyline fill="none" stroke="#ea762e" stroke-width="3" points="'+pts.map(p=>p.join(',')).join(' ')+'"/><path stroke="#b37ada" stroke-width="2" d="M'+pts[selected+1][0]+' 0v100"/></svg>'
+ chart.onclick=e=>{const r=chart.getBoundingClientRect();selected=Math.min(moves.length-1,Math.max(0,Math.round((e.clientX-r.left)*moves.length/r.width)-1));open(3)}
+ small('Avantage blanc en haut, noir en bas. Touche la courbe pour examiner un coup.')
+ const card=el('div',null,'panel')
+ el('strong',moveName(m)+' · '+labels[m.grade]+' · '+fmt(a[selected].v)+' → '+fmt(a[selected+1].v),'',card)
+ lines.forEach((v,i)=>el('div',(i?'Alternative':'Meilleure suite')+' · '+v.text+' ('+fmt(v.v)+')','',card))
+ const row=strip()
+ btn('Rejouer ce coup',()=>retry(selected),row,'hot')
+ const misses=moves.filter(x=>x.grade>=2&&(summary.side<0||x.i%2===summary.side))
+ if(misses.length)btn('Corriger mes erreurs',()=>retry(misses[0].i),row)
+ function retry(i){
+ body.replaceChildren();lab.scrollTop=0
+ el('h2','À toi de rejouer · coup '+(1+(i>>1)))
+ puzzleCard(moves[i].q,()=>{const next=misses.find(x=>x.i>i);if(next)retry(next.i);else open(3)})
+ btn('Retour au bilan',()=>open(3))
+ }
+ const detail=el('details');el('summary','Comment lire les résultats ?','',detail)
+ el('p','La perte estimée est mesurée en centipions, avec évaluations plafonnées à ±12 pions. Seuils de 15, 50, 100 et 200. Le premier choix du moteur compte pour 100 %. Pour les autres coups, la précision est la moyenne des scores 100 × exp(−perte / 160). Cette estimation dépend de la profondeur.','',detail)
+ const grid=el('div',null,'movegrid')
+ function moveName(x){return (1+(x.i>>1))+(x.i%2?'… ':'. ')+x.s}
+ for(const x of moves)btn(moveName(x)+' · '+labels[x.grade],()=>{selected=x.i;open(3)},grid,(x.grade>=3?'loss':x.grade===2?'mist':'')+(x.i===selected?' on':''))
+ }
+ tabs.slice(0,4).forEach((a,i)=>a.onclick=()=>open(i))
+ $('dismiss').onclick=()=>lab.close()
+ lab.onclose=()=>{if(lab.open)return;if(job?.preview)stop();tab=-1}
+ $('daily').onclick=()=>pick(day())
+ $('explore').onclick=()=>pick(g.n)
+ $('practice').onclick=()=>{chosen=g.n;open(1)}
+ $('report').onclick=()=>{
+ if(last!==(g.id||g.localId||g.uci.join(' '))||!job&&!summary)start(g)
+ open(3)
+ }
+ for(const v of read('archive',[]))done.add(v.n)
+ const matchNote=el('div',null,'panel',$('game'))
+ function result(x){return x.result.startsWith('Nulle')?.5:x.result.includes('Blancs')!==x.result.includes('abandonnent')?1:0}
+ function sync(){
+ $('academyBar').hidden=!setup&&mode!=='study'&&!g.result||!!net.q
+ $('report').hidden=setup||!g.moves.length||!g.result&&mode!=='study'
+ matchNote.hidden=true
+ const id=g.id||g.localId||g.uci.join(' ')
+ if((live()||net.q)&&lab.open)lab.close()
+ if(!setup&&mode!=='study'&&!g.result&&job){stop();tried='Analyse suspendue pendant le jeu.'}
+ if(!setup&&g.result){
+ if((g.localId||g.id)&&!done.has(g.n)){done.add(g.n);save('done',[...done])}
+ if(mode!=='study'&&id!==finishedId){
+ finishedId=id
+ if(g.moves.length)start(g)
+ }
+ if(mode!=='study'){
+ $('again').textContent='Retour · couleurs inversées'
+ if(match&&match.n===g.n&&match.id!==id&&match.mode===mode&&match.names===(g.players||[]).join('|')){
+ const points=match.score+1-result(g)
+ matchNote.hidden=false
+ matchNote.textContent='Aller-retour · '+match.label+' '+points+' – '+(2-points)+' '+match.other
+ $('again').textContent='Nouvel aller-retour'
+ }
+ }
+ }
+ if(!job)$('report').textContent=summary&&last===id?'Voir le bilan Stockfish':'Bilan Stockfish'
+ }
+ $('again').addEventListener('click',()=>{
+ if(!matchNote.hidden){match=null;return}
+ match={mode,n:g.n,id:g.id||g.localId,score:result(g),names:[...(g.players||[])].reverse().join('|'),label:g.players?.[0]||'Blancs à l’aller',other:g.players?.[1]||'Noirs à l’aller'}
+ },true)
+ $('new').addEventListener('click',()=>{match=null})
+ $('start').addEventListener('click',()=>{match=null})
+ document.querySelectorAll('details summary').forEach(e=>{if(e.textContent.includes('V2.1'))e.textContent='Commandes de jeu · V2.3'})
+ return {sync}
+}
