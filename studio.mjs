@@ -92,8 +92,20 @@ export function studio(state,ops){
  #studioMain img{display:block;width:min(100%,340px);margin:12px auto;image-rendering:pixelated}
  #studioAlert{position:sticky;bottom:0;background:var(--paper);color:var(--accent);font-weight:bold;padding:10px 18px}
  #studioAlert:empty{display:none}
- #home32 button{background:var(--paper);color:var(--ink);border:1px solid var(--line)}
- #home32 #resume32{background:#a44b22;color:white}
+ #resume32{width:100%;margin-top:12px;background:#ffab66;color:#211832}
+ #home32{border:1px solid var(--line);border-radius:16px;background:var(--paper);margin-bottom:20px}
+ #home32 details+details{border-top:1px solid var(--line)}
+ #home32 summary{cursor:pointer;list-style:none;padding:16px 19px;display:flex;align-items:center;gap:12px;font:650 16px system-ui}
+ #home32 summary::-webkit-details-marker{display:none}
+ #home32 summary::after{content:"";width:8px;height:8px;border:solid currentColor;border-width:0 2px 2px 0;transform:rotate(45deg);margin:-4px 3px 0 auto}
+ #home32 details[open] summary::after{transform:rotate(225deg);margin-top:4px}
+ #home32 summary:hover,#home32 details[open] summary{color:var(--accent)}
+ #home32 summary:focus-visible{outline-offset:-4px}
+ #home32 .links32{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(158px,100%),1fr));gap:7px;padding:0 14px 14px}
+ #home32 button{background:var(--shade);color:var(--ink);border:1px solid transparent;padding:12px 8px;min-height:46px;font:600 14px system-ui;white-space:normal}
+ #home32 button:hover{border-color:var(--accent)}
+ #home32 summary svg{width:21px;height:21px;fill:none;stroke:var(--accent);stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+ @media(max-width:600px){#home32 .links32{grid-template-columns:repeat(2,minmax(0,1fr));padding:0 9px 10px}#home32 summary{padding:15px 13px;font-size:15px}}
  #ping32{font-size:12px;margin:6px 0;color:var(--muted)}
  #boardTools button{font-size:12px}
  .focus960 #deck #audio,.focus960 #deck #erase{display:inline-flex!important}
@@ -419,14 +431,49 @@ export function studio(state,ops){
  o.connect(gain);gain.connect(sound.destination);o.start();o.stop(now+.4)
  }
  document.addEventListener('pointerdown',()=>{try{sound??=new AudioContext();if(sound.state==='suspended')sound.resume().catch(()=>{})}catch{}},{passive:true})
- const home=row();home.id='home32';$('jumpBar').before(home)
- const resumeButton=btn(home,'Reprendre la partie',resume,'copper')
+ // Keep the original handlers and install visibility observer when regrouping shortcuts.
+ const pad=$('launchpad'),jump=$('jumpBar'),hero=$('welcome')
+ hero.querySelector('strong').firstChild.textContent='Position du jour · N° '
+ hero.querySelector('p').textContent='Où placerais-tu tes pièces après les premiers coups ?'
+ const resumeButton=btn($('landing'),'Reprendre la partie',resume)
  resumeButton.id='resume32';resumeButton.hidden=!storage('unfinished',null)
- btn(home,'Stockfish',ops.stock)
- btn(home,'Importer PGN / FEN',importGame)
- btn(home,'Ouvertures',repertoire)
- btn(home,'Programme',plan)
- if(state().hosted){btn(home,'Défi mondial',world);btn(home,'Réglages du compte',settings)}
+ pad.before(resumeButton)
+ const home=add($('landing'),'nav',null);home.id='home32'
+ home.setAttribute('aria-label','Autres activités')
+ function section(label,path){
+ const group=add(home,'details',null)
+ group.setAttribute('name','sections960')
+ const head=add(group,'summary',null)
+ head.innerHTML='<svg viewBox="0 0 24 24" aria-hidden="true"><path d="'+path+'"/></svg>'
+ head.append(label)
+ return add(group,'div',null,'links32')
+ }
+ const practice=section('Défis et entraînement','M8 3h8v7a4 4 0 0 1-8 0ZM8 5H3q0 7 5 7m8-7h5q0 7-5 7m-4 2v6m-5 1h10')
+ const study=section('Analyse et bibliothèque','M12 6Q8 3 2 4v15q6-1 10 2 4-3 10-2V4q-6-1-10 2v15')
+ const account=section('Profil et réglages','M16 7a4 4 0 1 1-8 0 4 4 0 0 1 8 0M4 21a8 7 0 0 1 16 0Z')
+ const shortcuts=new Map([...pad.children,...jump.children].map(b=>[b.querySelector('b')?.textContent||b.textContent,b]))
+ function move(target,...labels){
+ for(const label of labels){
+ const item=shortcuts.get(label)
+ if(item){item.textContent=label;target.append(item)}
+ }
+ }
+ if(state().hosted)btn(practice,'Défi mondial',world)
+ const mirror=$('dailyPlay')
+ mirror.textContent='Match miroir · Maia'
+ practice.append(mirror)
+ move(practice,'Entraînement')
+ btn(practice,'Programme',plan)
+ move(study,'Analyse','Explorateur')
+ btn(study,'Ouvertures',repertoire)
+ btn(study,'Importer PGN / FEN',importGame)
+ move(study,'Historique','Carte des 960')
+ move(account,'Mon profil','Échiquier')
+ if(state().hosted)btn(account,'Réglages du compte',settings)
+ move(account,'Installer')
+ jump.remove()
+ const stock=btn(pad,'',ops.stock)
+ stock.innerHTML='<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 4h14v16H5zM9 8h6v8H9zM2 9h3m-3 6h3m14-6h3m-3 6h3M9 1v3m6-3v3M9 20v3m6-3v3"/></svg><b>Stockfish</b><span>Force réglable</span>'
  const tools=row();tools.id='boardTools';$('game').prepend(tools)
  btn(tools,'Partager',share);btn(tools,'Ouvertures',repertoire);btn(tools,'Importer',importGame)
  $('chat').insertAdjacentHTML('beforebegin','<button id="safety32" hidden>Signaler ou bloquer</button>')
