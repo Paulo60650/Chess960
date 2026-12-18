@@ -24,7 +24,7 @@ if(hosted){
  const footer=$('state')?.nextElementSibling
  if(footer)footer.firstChild.textContent='Cavalier 960 · '
 }
-function remember(v,keep=false){
+function remember(v,keep=true){
  const old=session;session=v
  try{sessionStorage.removeItem(accountKey)}catch{}
  try{
@@ -1195,6 +1195,8 @@ function welcome281(){
  #entry960 h3{margin:0 0 15px}
  #entryNote:not(:empty){font-size:14px;padding:10px 12px;margin:8px 0;background:var(--shade);border-left:3px solid #e28241;border-radius:6px}
  #entry960 fieldset{margin:0;padding:0;border:0;min-width:0}
+ aside:has(#online.on) #start.primary{background:#a44b22;border-color:#a44b22;color:#fff}
+ aside:has(#online.on) #start.primary:hover{background:#8c3c17;border-color:#8c3c17}
  #access960{font-size:13px;color:var(--ink);background:var(--paper);padding:9px 12px;max-width:43vw;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
  body:not(.atHome) #access960{display:none}
  @media(max-width:480px){#entry960 .inner{padding:16px 18px}#entry960 .crest{padding:17px}#entry960 h2{font-size:29px}#access960{max-width:33vw;padding:8px;font-size:12px}}
@@ -1214,7 +1216,7 @@ function welcome281(){
  <small id="nickRule">3 à 20 caractères · lettres non accentuées, chiffres, tiret ou _</small>
  <label>Mot de passe<input id="secret960" name="password" type="password" required minlength="8" maxlength="128" placeholder="8 caractères minimum" autocomplete="current-password"></label>
  <label id="repeatLabel">Confirmer le mot de passe<input id="repeat960" type="password" autocomplete="new-password" maxlength="128"></label>
- <label class="stay"><input id="stay960" type="checkbox">Rester connecté 7 jours sur cet appareil</label>
+ <label class="stay"><input id="stay960" type="checkbox" checked>Rester connecté 7 jours sur cet appareil</label>
  <button class="orange" id="submit960" type="submit">Se connecter</button>
  <button type="button" class="bare" id="switch960"></button></fieldset></form>
  <div id="account960" hidden><h3 id="identity960"></h3><button id="openProfile960" class="orange">Mon profil</button><button id="end960">Se déconnecter</button></div>
@@ -1329,3 +1331,53 @@ function welcome281(){
  else{let first=true;try{first=!localStorage.getItem('c960.welcome')}catch{}if(first)display('welcome')}
  return paint
 }
+
+// Keep browser Back in sync with the visible layers, including native dialog closes.
+function phoneNavigation(){
+ const h=window.history
+ if(!h?.pushState)return
+ const atHome=()=>document.body.classList.contains('atHome')
+ const sections=()=>Array.from(document.querySelectorAll('#home32 details[open]'))
+ let dialogs=[],moving=false,previous=0
+ function depth(){
+ dialogs=dialogs.filter(d=>d.open&&d.isConnected)
+ for(const d of document.querySelectorAll('dialog[open]'))if(!dialogs.includes(d))dialogs.push(d)
+ return dialogs.length+Number(!atHome())+sections().length
+ }
+ function syncBack(){
+ if(moving||location.hash.startsWith('#game='))return
+ const target=depth()
+ let level=h.state?.c960Depth||0
+ previous=target
+ try{
+ if(level>target){moving=true;h.go(target-level);return}
+ while(level<target)h.pushState({c960Depth:++level},'',location.href)
+ }catch{moving=false}
+ }
+ function dismiss(){
+ const d=dialogs.at(-1)
+ if(d){
+ if(d.requestClose)d.requestClose()
+ else if(d.dispatchEvent(new Event('cancel',{cancelable:true})))d.close()
+ }else if(!atHome())hub.home(true)
+ else {const s=sections().at(-1);if(s)s.open=false}
+ }
+ window.addEventListener('popstate',e=>{
+ const level=e.state?.c960Depth||0
+ if(!moving&&level<previous){
+ for(let i=previous;i>level;i--){
+ const before=depth()
+ dismiss()
+ if(depth()>=before)break
+ }
+ }
+ moving=false
+ syncBack()
+ })
+ const observer=new MutationObserver(syncBack)
+ observer.observe(document.body,{attributes:true,attributeFilter:['class']})
+ observer.observe(document.documentElement,{subtree:true,attributes:true,attributeFilter:['open']})
+ window.addEventListener('pageshow',syncBack)
+ queueMicrotask(syncBack)
+}
+phoneNavigation()
