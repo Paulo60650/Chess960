@@ -146,12 +146,12 @@ export function createClub(state,ops){
  $('audio').onclick=()=>{sound=!sound;put('sound',sound);audible();unlock();tone('e4')}
  audible()
  function tone(s){
- if(!audio||!sound)return
+ if(!audio||!sound||board.toneSet==='mute'||board.gain960==='0')return
  const seq=s.includes('#')?[390,520,780]:s.includes('+')?[476,635]:s.startsWith('O-O')?[274,364]:s.includes('x')?[170,110]:[332]
  seq.forEach((f,i)=>{
  const osc=audio.createOscillator(),gain=audio.createGain(),t=audio.currentTime+i*.077
- osc.type='sine';osc.frequency.setValueAtTime(f,t);osc.frequency.exponentialRampToValueAtTime(f*.62,t+.079)
- gain.gain.setValueAtTime(.0001,t);gain.gain.exponentialRampToValueAtTime(.13,t+.005);gain.gain.exponentialRampToValueAtTime(.0001,t+.12)
+ osc.type=board.toneSet==='triangle'?'triangle':'sine';if(board.toneSet==='soft')f*=.58;osc.frequency.setValueAtTime(f,t);osc.frequency.exponentialRampToValueAtTime(f*.62,t+.079)
+ gain.gain.setValueAtTime(.0001,t);gain.gain.exponentialRampToValueAtTime(.002*Number(board.gain960??65),t+.005);gain.gain.exponentialRampToValueAtTime(.0001,t+.12)
  osc.connect(gain);gain.connect(audio.destination);osc.start(t);osc.stop(t+.13)
  })
  }
@@ -186,7 +186,7 @@ export function createClub(state,ops){
  const waiting=s=>!s.setup&&!s.g.result&&s.ply===s.g.moves.length&&userSide(s)&&userSide(s)!==s.g.turn
  const movable=k=>{
  const s=state()
- if(s.setup||s.mode!=='study'&&(s.g.result||s.ply!==s.g.moves.length))return false
+ if(s.busy||s.g.startAt>Date.now()&&s.mode!=='study'||s.setup||s.mode!=='study'&&(s.g.result||s.ply!==s.g.moves.length))return false
  const b=load(s.g.fens[s.ply])
  return b.board.get(k)?.color===(userSide(s)||b.turn)
  }
@@ -278,18 +278,18 @@ export function createClub(state,ops){
  function animate(s){
  const {g,ply}=s,u=g.uci[ply-1],san=g.moves[ply-1],m=parseUci(u)
  tone(san)
- if(matchMedia('(prefers-reduced-motion: reduce)').matches)return
+ if(board.motion==='0'||matchMedia('(prefers-reduced-motion: reduce)').matches)return
  const shifts=san.startsWith('O-O')?[[m.from,(m.from&56)+(san.startsWith('O-O-O')?2:6)],[m.to,(m.from&56)+(san.startsWith('O-O-O')?3:5)]]:[[m.from,m.to]]
  if(board.hidden){board.drag960.animate?.(shifts);return}
  for(const [a,b] of shifts){
  const piece=node(b).querySelector('piece')
  if(!piece||a===b)continue
  const r=node(a).getBoundingClientRect(),t=node(b).getBoundingClientRect()
- piece.animate?.([{transform:'translate('+(r.left-t.left)+'px,'+(r.top-t.top)+'px)'},{transform:'translate(0,0)'}],{duration:190,easing:'ease-out'})
+ piece.animate?.([{transform:'translate('+(r.left-t.left)+'px,'+(r.top-t.top)+'px)'},{transform:'translate(0,0)'}],{duration:Number(board.motion||190),easing:'ease-out'})
  }
  if(san.includes('x')){
  const old=load(g.fens[ply-1]),k=old.board.get(m.to)?m.to:(m.from&56)+(m.to&7),p=old.board.get(k)
- if(p){const ghost=el('piece',null,p.color+' '+p.role);ghost.style.position='absolute';node(k).append(ghost);ghost.animate?.([{opacity:1},{opacity:0,transform:'scale(.42)'}],160);setTimeout(()=>ghost.remove(),170)}
+ if(p){const ghost=el('piece',null,p.color+' '+p.role);ghost.style.position='absolute';node(k).append(ghost);ghost.animate?.([{opacity:1},{opacity:0,transform:'scale(.42)'}],Number(board.motion||160));setTimeout(()=>ghost.remove(),Number(board.motion||160)+10)}
  }
  }
  const box=$('profileBox'),content=$('clubContent'),tabs=[...$('clubTabs').children]
@@ -387,9 +387,21 @@ export function createClub(state,ops){
  if((page+1)*15<total)pages.append(button('Suivant ›',()=>loadTab(page+1)))
  content.append(pages)
  }
- function ranking(p){
+ function ranking(p,band='Général'){
  if(!p){login();return}
- content.append(el('h3','Top 100 · Chess960'),info('Toutes cadences · Une mise à jour par partie classée. Le signe ? indique moins de 10 parties.'))
+ const pick=el('div',null,'clubTools')
+ for(const cat of ['Général','Bullet','Blitz','Rapide','Libre'])pick.append(button(cat,async()=>{
+ const id=++serial
+ try{
+ const list=cat==='Général'?account:await get('ladder',{band:cat})
+ if(id!==serial)return
+ content.replaceChildren();ranking({...account,leaders:list.leaders},cat)
+ }catch{if(id===serial)content.append(info('Classement indisponible.'))}
+ },band===cat?'on':''))
+ content.append(el('h3','Top 100 · '+band),pick)
+ const mine=band==='Général'?p.rating:p.bands?.[band]
+ content.append(info('Ton classement · '+(mine?Math.round(mine.r):'Aucune partie')+' · ? avant 10 parties.'))
+ content.append(info('Durée estimée sur 40 coups. Bullet < 3 min, Blitz < 8 min, Rapide dès 8 min. Libre sans pendule.'))
  if(!p.leaders.length)content.append(info('Le classement s’ouvrira à la première partie classée terminée.'))
  p.leaders.forEach((r,i)=>{
  const row=el('div',null,'rankrow'+(r.nick===p.nick?' mine':''))
