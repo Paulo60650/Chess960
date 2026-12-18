@@ -1,3 +1,8 @@
+import {studio,coach,learn,strategy,fromRoot,safeLabel} from './studio.mjs'
+let app32,fish=false
+const firstBlack=x=>x.fens[0].split(' ')[1]==='b'
+const mover=(x,i)=>(i+Number(firstBlack(x)))%2
+const numberAt=(x,i)=>(Number(x.fens[0].split(' ')[5])||1)+Math.floor((i+Number(firstBlack(x)))/2)
 import {createClub} from './club.mjs'
 let club
 import {fresh,load,name,action,clock,rank,initial} from './rules.mjs'
@@ -34,9 +39,10 @@ function toast(s){txt('msg',s);show('msg',true);clearTimeout(timer);timer=setTim
 // Maia 3 is optional. Only the chosen position and level are processed, locally.
 $('heading').insertAdjacentHTML('afterend',`
 <div id="maiaOptions">
-<div id="maiaChoice"><button id="hotseat" class="on">À deux</button><button id="vsMaia">Maia 3</button></div>
+<div id="maiaChoice"><button id="hotseat" class="on">À deux</button><button id="vsMaia">Maia 3</button><button id="vsFish">Stockfish</button></div>
 <div id="maiaSettings" hidden>
 <div class="row"><label>Niveau indicatif<select id="skill">${[800,1000,1200,1400,1600,1800,2000,2200].map(n=>'<option '+(n===1400?'selected':'')+'>'+n+'</option>').join('')}</select></label>
+<label id="sfBox" hidden>Force de Stockfish<select id="sfLevel">${[0,3,6,9,12,15,18,20].map(n=>'<option value="'+n+'">'+n+' / 20</option>').join('')}</select></label>
 <label>Ta couleur<select id="human"><option value="white">Blancs</option><option value="black">Noirs</option><option value="any">Hasard</option></select></label></div>
 <div id="maiaIntro"><a href="https://github.com/CSSLab/maia3" target="_blank" rel="noopener">Maia 3</a> joue sur cet appareil. Premier chargement d’environ 57 Mo. Niveau indicatif en Chess960.</div>
 </div></div>`)
@@ -44,16 +50,17 @@ $('status').insertAdjacentHTML('afterend','<div id="maiaBox" hidden><div id="mai
 let vs=false,engine=null,ready=false,loading=false,thinking=null,issue='',watchdog
 const maiaGame=()=>mode==='local'&&!setup&&!!g.bot
 const botTurn=()=>maiaGame()&&!g.result&&g.turn===g.bot
-function setOpponent(value){
+function setOpponent(value,stock=false){
+ fish=stock
  vs=value
- $('hotseat').classList.toggle('on',!vs);$('vsMaia').classList.toggle('on',vs)
+ $('hotseat').classList.toggle('on',!vs);$('vsMaia').classList.toggle('on',vs&&!fish);$('vsFish').classList.toggle('on',fish)
  render()
 }
 $('maiaProgress').insertAdjacentHTML('afterend','<button id="cancelMaia" hidden>Annuler le chargement</button>')
 click('cancelMaia',()=>{resetEngine();if(maiaGame())issue='Chargement interrompu.';render()})
 click('hotseat',()=>setOpponent(false))
-click('vsMaia',()=>setOpponent(true))
-click('retryMaia',()=>{issue='';launchMaia()})
+click('vsMaia',()=>setOpponent(true));click('vsFish',()=>setOpponent(true,true))
+click('retryMaia',()=>{issue='';if(g.fish)render();else launchMaia()})
 function resetEngine(){
  clearTimeout(watchdog);engine?.terminate();engine=null;ready=false;thinking=null;loading=false
 }
@@ -134,17 +141,22 @@ function updateMaia(){
  const preparing=mode==='local'&&setup&&vs
  show('maiaOptions',mode==='local'&&setup)
  show('maiaSettings',vs)
+ show('sfBox',fish);$('skill').parentElement.hidden=fish;show('maiaIntro',!fish)
+ $('vsFish').disabled=loading;$('vsMaia').disabled=loading
+ if(preparing&&fish)txt('start','Jouer contre Stockfish')
  show('maiaBox',(preparing||maiaGame())&&(loading||!!issue||botTurn()))
  show('maiaProgress',loading);show('cancelMaia',loading)
  show('retryMaia',!!issue&&!offline)
  $('start').disabled=loading
  $('hotseat').disabled=loading
- if(preparing)txt('start',loading?'Chargement…':'Jouer contre Maia')
+ if(preparing&&!fish)txt('start',loading?'Chargement…':'Jouer contre Maia')
  if(loading)txt('maiaState','Chargement de Maia…')
  else if(issue)txt('maiaState',issue)
  else if(botTurn())txt('maiaState','Maia réfléchit…')
- if(g.startAt>Date.now()||!botTurn()||thinking||!ready||issue)return
+ if(maiaGame()&&g.fish&&botTurn()&&!issue)txt('maiaState',g.startAt>Date.now()?'Observation…':'Stockfish réfléchit…')
+ if(g.startAt>Date.now()||!botTurn()||thinking||!ready&&!g.fish||issue)return
  if(g.claim){action(g,g.bot,'claim');render();return}
+ if(g.fish){app32.sf();return}
  const {tokens,moves}=encodeMaia(load(g.fens.at(-1)))
  thinking={game:g,ply:g.moves.length,moves,since:performance.now()}
  watchdog=setTimeout(engineError,30000)
@@ -154,8 +166,10 @@ function updateMaia(){
 function clocks(){
  for(let [id,c] of [['top',flip?'white':'black'],['bottom',flip?'black':'white']]){
  let t=Math.max(0,Math.ceil((g[c]-(g.turn===c&&!g.result&&!setup?Math.max(0,Date.now()-g.stamp):0))/1000)),s=g.t?Math.floor(t/60)+':'+String(t%60).padStart(2,'0'):'∞'
- let label=g.players?.[c==='white'?0:1]||name(c)
- let html='<span>'+(c==='white'?'○ ':'● ')+label+(me&&label===me?' · toi':'')+'</span>'+club.captured(c)+'<span class="clock '+(g.turn===c&&!g.result?'active':'')+'">'+s+'</span>'
+ app32?.clock(c,t)
+ const j=c==='white'?0:1
+ let label=g.players?.[j]||name(c)
+ let html='<span>'+(c==='white'?'○ ':'● ')+safeLabel((app32?.face(g.faces?.[j])||'')+label)+(me&&label===me?' · toi':'')+'</span>'+club.captured(c)+'<span class="clock '+(g.turn===c&&!g.result?'active':'')+'">'+s+'</span>'
  if($(id).innerHTML!==html)$(id).innerHTML=html
  }}
 setInterval(()=>{if(!hub.prep()&&!setup&&mode==='local'&&!g.result&&!(maiaGame()&&(loading||issue))){clock(g);if(g.result)render()}clocks()},200)
@@ -190,7 +204,7 @@ function choose(k,b){
 }
 function move(u){
  if(mode==='study'){
- let x=fresh(g.n);for(let m of g.uci.slice(0,ply))action(x,x.turn,'move',m)
+ let x=fromRoot(g.fens[0]);for(let m of g.uci.slice(0,ply))action(x,x.turn,'move',m)
  g=x
  }
  send(claim?'claim':'move',u);claim=false
@@ -211,7 +225,7 @@ function render(){
  txt('heading',study?'Étudier une position':'Créer une partie')
  txt('start',online?'Publier le défi':study?'Analyser avec Stockfish':'Jouer à deux sur cet écran')
  txt('tag','N° '+g.n);txt('rank',rank(g.n).replace(/[RNBQK]/g,x=>({R:'T',N:'C',B:'F',Q:'D',K:'R'})[x]).split('').join('  ·  '))
- txt('status',setup?'':(ply===g.moves.length&&g.result)||((ply%2?'Noirs':'Blancs')+' au trait'+(load(g.fens[ply]).isCheck()?' · Échec !':'')+(ply<g.moves.length?' · Relecture':'')))
+ txt('status',setup?'':(ply===g.moves.length&&g.result)||((mover(g,ply)?'Noirs':'Blancs')+' au trait'+(load(g.fens[ply]).isCheck()?' · Échec !':'')+(ply<g.moves.length?' · Relecture':'')))
  show('status',!setup)
  txt('hint',study?'Évaluation du point de vue des Blancs. Reviens en arrière et joue une autre suite pour explorer une variante.':online?'Entre le pseudo de ton ami pour un défi privé, ou laisse le champ vide pour une partie publique. Reste dans cet onglet pour recevoir les défis.':'Sélectionne une pièce puis sa destination. La position 518 est celle des échecs classiques.')
  txt('new',study?'Autre position':'Nouvelle partie');$('new').disabled=live()
@@ -223,12 +237,12 @@ function render(){
  if(maiaGame())$('claim').disabled=botTurn()
  $('moves').replaceChildren()
  g.moves.forEach((s,i)=>{
- if(i%2===0){let l=document.createElement('span');l.textContent=(i/2+1)+'.';$('moves').append(l)}
+ if(!mover(g,i)||!i){let l=document.createElement('span');l.textContent=numberAt(g,i)+'.';$('moves').append(l);if(!i&&firstBlack(g))$('moves').append(document.createElement('span'))}
  let e=document.createElement('button');e.textContent=s;e.className=i+1===ply?'on':'';e.onclick=()=>go(i+1);$('moves').append(e)
  })
  let e=$('moves').querySelector('.on');if(e)$('moves').scrollTop=e.offsetTop-$('moves').offsetTop-52
  $('prev').disabled=$('first').disabled=!ply;$('next').disabled=$('last').disabled=ply===g.moves.length
- board();clocks();analyze();updateMaia();school.sync();hub.sync()
+ board();clocks();analyze();school.sync();hub.sync();app32?.render();updateMaia()
 }
 function go(i){ply=i;sel=null;claim=false;render()}
 function preview(n){if(!Number.isInteger(n)||n<0||n>959)return;g=fresh(n);$('num').value=n;go(0)}
@@ -252,14 +266,15 @@ click('start',()=>{
  if(!$('num').value||!$('num').checkValidity())return toast('Choisis un numéro de 0 à 959')
  if(mode!=='study'&&(!Number.isInteger(t)||!Number.isInteger(inc)||t<0||t>180||inc<0||inc>60||!t&&inc))return toast('Vérifie la cadence. Sans limite = 0 + 0.')
  if(mode==='online')return api('create',{...(net.release===27?hub.options():{}),rated:!$('rated').disabled&&$('rated').value==='yes',pos:$('pick').value==='random'?-1:g.n,t,inc,side:$('side').value,friend:$('friend').value.trim()})
- if(mode==='local'&&vs&&!ready){launchMaia();return}
- setup=false;g=mode==='study'?fresh(g.n):fresh(g.n,t,inc)
+ if(mode==='local'&&vs&&!fish&&!ready){launchMaia();return}
+ if(mode==='local'&&$('resume32')&&!$('resume32').hidden&&!confirm('Remplacer la partie locale sauvegardée ?'))return
+ issue='';setup=false;g=mode==='study'?fresh(g.n):fresh(g.n,t,inc)
  if(mode==='local'){g.localId=gameId();hub.begin()}
  if(mode==='local'&&vs){
  const side=$('human').value
  const human=side==='any'?(Math.random()<.5?'white':'black'):side
- g.bot=other(human);g.skill=Number($('skill').value);flip=human==='black'
- g.players=['white','black'].map(c=>c===human?'Toi':'Maia 3 · '+g.skill)
+ g.bot=other(human);g.fish=fish;g.skill=Number($(fish?'sfLevel':'skill').value);flip=human==='black'
+ g.players=['white','black'].map(c=>c===human?'Toi':(fish?'Stockfish · ':'Maia 3 · ')+g.skill)
  }
  go(0)
 })
@@ -270,14 +285,14 @@ for(let tab of ['local','online','study'])click(tab,()=>{
  if(mode==='local')localGame={g,setup,ply,flip}
  if(tab==='study'&&!setup){mode=tab;g=structuredClone(g);g.t=0;go(ply);return}
  mode=tab
- if(tab==='local'&&localGame){({g,setup,ply,flip}=localGame);go(ply)}
+ if(tab==='local'&&localGame){({g,setup,ply,flip}=localGame);if(g.bot){vs=true;fish=!!g.fish}go(ply)}
  else if(tab==='study'){setup=false;go(0)}
  else{reset();if(!offline)api('state')}
 })
 click('export',()=>{
  let result=g.result.startsWith('Nulle')?'1/2-1/2':!g.result?'*':(g.result.includes('Blancs')!==g.result.includes('abandonnent')?'1-0':'0-1')
- let tags={Event:'Cavalier 960',White:g.players?.[0]||'Blancs',Black:g.players?.[1]||'Noirs',Variant:'Chess960',SetUp:1,FEN:initial(g.n),Result:result}
- let pgn=Object.entries(tags).map(([k,v])=>'['+k+' "'+v+'"]').join('\n')+'\n\n'+g.moves.map((s,i)=>(i%2?'':(i/2+1)+'. ')+s).join(' ')+' '+result
+ let tags={Event:'Cavalier 960',White:g.players?.[0]||'Blancs',Black:g.players?.[1]||'Noirs',Variant:'Chess960',SetUp:1,FEN:g.fens[0],Result:result}
+ let pgn=Object.entries(tags).map(([k,v])=>'['+k+' "'+v+'"]').join('\n')+'\n\n'+g.moves.map((s,i)=>(mover(g,i)?i?'':numberAt(g,i)+'... ':numberAt(g,i)+'. ')+s).join(' ')+' '+result
  let a=document.createElement('a');a.href=URL.createObjectURL(new Blob([pgn],{type:'application/x-chess-pgn'}));a.download='Cavalier-'+g.n+'.pgn';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000)
 })
 const js=URL.createObjectURL(new Blob([WORKERDATA],{type:'text/javascript'}))
@@ -292,7 +307,7 @@ function analyze(){
  w.onerror=()=>{if(worker===w)txt('analysis','Moteur indisponible. Essaie Chrome ou Firefox.')}
  w.onmessage=({data:s})=>{
  if(w!==worker)return
- if(s==='uciok'){for(let cmd of ['setoption name UCI_Chess960 value true','position fen '+initial(g.n)+' moves '+g.uci.slice(0,ply).join(' '),'go depth 16'])w.postMessage(cmd)}
+ if(s==='uciok'){for(let cmd of ['setoption name UCI_Chess960 value true','position fen '+g.fens[0]+' moves '+g.uci.slice(0,ply).join(' '),'go depth 16'])w.postMessage(cmd)}
  let m=s.match(/depth (\d+).* score (cp|mate) (-?\d+).* pv (.+)/)
  if(!m)return
  let val=Number(m[3])*(b.turn==='white'?1:-1),line=[],x=b.clone()
@@ -307,6 +322,7 @@ function analyze(){
 async function api(a,data={}){
  if(pending){if(a!=='state')setTimeout(()=>api(a,data),100);return}
  pending=a
+ const sent=performance.now()
  let wait=setTimeout(()=>{connection.textContent='Démarrage du serveur gratuit… Cela peut prendre une minute.'},2000)
  if(!me)connection.textContent=a==='register'?'Création du compte…':'Connexion au serveur…'
  try{
@@ -314,7 +330,7 @@ async function api(a,data={}){
  if(hosted&&session)headers.Authorization='Bearer '+session
  const r=await fetch(endpoint,{method:'POST',headers,body:JSON.stringify({a,...data,visible:club?.present()}),signal:AbortSignal.timeout(90000),referrerPolicy:'no-referrer'})
  if(!r.ok)throw Error()
- let z=await r.json()
+ let z=await r.json();app32?.ping(performance.now()-sent)
  if(mode!=='online')return
  if(hosted&&z.session){remember(z.session);delete z.session}
  if(z.guest){hiddenGame='';if(hosted)remember('')}
@@ -336,11 +352,11 @@ async function api(a,data={}){
  }else if(changed)render()
  txt('logout',me+' · Déconnexion')
  $('waiting').replaceChildren();$('offers').replaceChildren()
- const describe=q=>(q.mirror?'Miroir · ':'')+(q.open?'Spectateurs · ':'')+(q.prep?q.prep+' s de préparation · ':'')+(q.rated?'Classée':'Amicale')+' · '+(q.t?q.t+' + '+q.inc:'∞')+' · '+(q.pos===-1?'Aléatoire':'N° '+q.pos)+' · '+(q.side==='any'?'Couleur libre':name(q.side))
+ const describe=q=>(q.daily?'Défi mondial · ':'')+(q.mirror?'Fischer × '+(q.rounds||2)+' · ':'')+(q.open?'Spectateurs · ':'')+(q.prep?q.prep+' s de préparation · ':'')+(q.rated?'Classée':'Amicale')+' · '+(q.t?q.t+' + '+q.inc:'∞')+' · '+(q.pos===-1?'Aléatoire':'N° '+q.pos)+' · '+(q.side==='any'?'Couleur libre':name(q.side))
  if(z.q){let b=document.createElement('button');b.textContent='Annuler';b.onclick=()=>api('cancel');txt('waiting','En attente '+(z.q.friend?'de '+z.q.friend:'')+' · '+describe(z.q)+' ');$('waiting').append(b)}
  txt('offers',z.list.length?'Défis disponibles':'Aucun défi disponible')
  for(let q of z.list){let b=document.createElement('button');b.textContent='Rejoindre '+q.n+' · '+describe(q);b.onclick=()=>api('join',{k:q.n,rated:!!q.rated,key:q.key});$('offers').append(b)}
- }catch(e){connection.textContent='Connexion interrompue. Reconnexion automatique…'}finally{clearTimeout(wait);pending=false}
+ }catch(e){app32?.ping(null);connection.textContent='Connexion interrompue. Reconnexion automatique…'}finally{clearTimeout(wait);pending=false}
 }
 $('auth').onsubmit=e=>{e.preventDefault();api('login',{n:$('user').value,p:$('pass').value})}
 click('register',()=>api('register',{n:$('user').value,p:$('pass').value}))
@@ -370,7 +386,7 @@ club=createClub(()=>({mode,setup,g,ply,flip,me,session,net,hosted,endpoint,live:
  }
  const prev=g
  g=fresh(prev.n,prev.t,prev.inc);g.localId=gameId()
- if(prev.bot){g.bot=other(prev.bot);g.skill=prev.skill;g.players=[...prev.players].reverse();flip=g.bot==='white'}
+ if(prev.bot){g.bot=other(prev.bot);g.skill=prev.skill;g.fish=prev.fish;g.players=[...prev.players].reverse();flip=g.bot==='white'}
  else flip=!flip
  go(0)
  }
@@ -380,6 +396,33 @@ const hub=createHub()
 try{if(hosted&&session&&sessionStorage.getItem('c960.resume')==='true'){mode='online';hub.home(false)}}catch{}
 window.addEventListener('pagehide',()=>{try{sessionStorage.setItem('c960.resume',String(mode==='online'&&!!session))}catch{}})
 paintAccount=welcome281()
+app32=studio(()=>({g,mode,setup,js,me,session,endpoint,hosted,ply,flip,live:live(),queued:!!net.q}),{
+ toast,
+ study(x){
+ if(live()||net.q||loading||pending&&pending!=='state')throw Error('Termine la partie ou annule la recherche.')
+ if(mode==='local')localGame={g,setup,ply,flip}
+ mode='study';setup=false;g=x;flip=firstBlack(g);hub.home(false);go(g.moves.length)
+ },
+ exercise(i){hub.home(false);school.open(i)},
+ stock(){if(hub.route('local')!==false)setOpponent(true,true)},
+ reply(u){if(botTurn()&&g.fish){action(g,g.bot,'move',u);go(g.moves.length)}},
+ loseEngine(){issue='Stockfish indisponible. Réessaie.';render()},
+ resume(x,flipped){
+ if(live()||net.q||loading)return
+ mode='local';setup=false;g=x;flip=flipped;fish=!!x.fish;vs=!!x.bot;issue='';hub.home(false)
+ if(g.bot&&!g.fish&&!ready)launchMaia()
+ go(g.moves.length)
+ },
+ daily(n){
+ if(!me){$('access960').click();return}
+ if(live()||net.q)return
+ if(mode==='local')localGame={g,setup,ply,flip}
+ mode='online';hub.home(false);hiddenGame=net.g?.id||'';setup=true;preview(n)
+ api('create',{daily:true,side:'any',friend:'',t:5,inc:3,prep:30,pos:n,rated:true,rounds:1})
+ },
+ deleted(){remember('')},
+ login(v){if(v.session){remember(v.session,$('stay960').checked);location.reload()}}
+})
 refresh()
 render()
 function academy(){
@@ -466,7 +509,7 @@ function academy(){
  }
  if(seq.length)lines[+m[1]-1]={u:seq[0],text:moves.join(' '),v:sign*(m[2]==='mate'?Math.sign(+m[3])*(100000-Math.abs(+m[3])):+m[3])}
  }
- send('position fen '+initial(game.n)+(i?' moves '+game.uci.slice(0,i).join(' '):''))
+ send('position fen '+game.fens[0]+(i?' moves '+game.uci.slice(0,i).join(' '):''))
  send('go depth 10')
  }
  task.timer=setTimeout(error,35000)
@@ -516,6 +559,7 @@ function academy(){
  btn('›',()=>pick((chosen+1)%960),bar)
  btn('Du jour',()=>pick(today),bar)
  boardView(load(initial(chosen)))
+ for(const t of strategy(chosen))small(t)
  const line=el('div',scores[chosen]||'Évaluation du point de vue des Blancs','panel')
  const row=strip()
  btn('Jouer',()=>{
@@ -620,13 +664,14 @@ function academy(){
  }
  function summarize(game,a){
  const moves=game.moves.map((s,i)=>{
- const best=a[i].lines[0],sign=i%2?-1:1
+ const best=a[i].lines[0],sign=mover(game,i)?-1:1
  const val=x=>Math.max(-1200,Math.min(1200,x))
  const loss=game.uci[i]===best.u?0:Math.max(0,sign*(val(a[i].v)-val(a[i+1].v)))
  const grade=loss<15?0:loss<50?1:loss<100?2:loss<200?3:4
- return {i,s,grade,loss,accuracy:100*Math.exp(-loss/160),q:{fen:game.fens[i],n:game.n,u:best.u,line:best.text}}
+ return {i,s,grade,loss,reply:a[i+1].lines[0]?.text.split(' ')[0],who:mover(game,i),num:numberAt(game,i),accuracy:100*Math.exp(-loss/160),q:{fen:game.fens[i],n:game.n,u:best.u,line:best.text}}
  })
  const side=game.bot?(game.bot==='white'?1:0):game.players?.indexOf(me)??-1
+ learn(game,moves,side)
  for(const m of moves)if(m.grade>=2&&(side<0||m.i%2===side)&&!pool.some(x=>x.fen===m.q.fen))pool.unshift(m.q)
  pool=pool.slice(0,100);save('puzzles',pool)
  selected=moves.reduce((x,y)=>x.loss>=y.loss?x:y).i
@@ -635,7 +680,7 @@ function academy(){
  const status=()=>{if($('pendingEval')){$('pendingEval').disabled=false;$('pendingEval').textContent='Évaluer'};if(lab.open&&tab===3)open(3)}
  function start(game){
  if(!game.moves.length)return
- last=game.id||game.localId||game.uci.join(' ')
+ last=game.id||game.localId||game.fens[0]+' '+game.uci.join(' ')
  summary=null;tried='Préparation de Stockfish…';selected=0
  const copy=structuredClone(game)
  evaluate(copy,a=>{
@@ -660,7 +705,7 @@ function academy(){
  small('Position '+n+' · Stockfish 17.1 Lite · profondeur 10 · précision estimée')
  const bar=strip()
  for(const side of [0,1]){
- const ms=moves.filter(x=>x.i%2===side)
+ const ms=moves.filter(x=>x.who===side)
  const avg=ms.length?Math.round(ms.reduce((v,x)=>v+x.accuracy,0)/ms.length)+' %':'—'
  const card=el('div',null,'panel',bar)
  el('strong',(side?'Noirs':'Blancs')+' · '+avg,'',card)
@@ -673,6 +718,7 @@ function academy(){
  small('Avantage blanc en haut, noir en bas. Touche la courbe pour examiner un coup.')
  const card=el('div',null,'panel')
  el('strong',moveName(m)+' · '+labels[m.grade]+' · '+fmt(a[selected].v)+' → '+fmt(a[selected+1].v),'',card)
+ el('p',coach(m,lines),'',card)
  lines.forEach((v,i)=>el('div',(i?'Alternative':'Meilleure suite')+' · '+v.text+' ('+fmt(v.v)+')','',card))
  const row=strip()
  btn('Rejouer ce coup',()=>retry(selected),row,'hot')
@@ -687,7 +733,7 @@ function academy(){
  const detail=el('details');el('summary','Comment lire les résultats ?','',detail)
  el('p','La perte estimée est mesurée en centipions, avec évaluations plafonnées à ±12 pions. Seuils de 15, 50, 100 et 200. Le premier choix du moteur compte pour 100 %. Pour les autres coups, la précision est la moyenne des scores 100 × exp(−perte / 160). Cette estimation dépend de la profondeur.','',detail)
  const grid=el('div',null,'movegrid')
- function moveName(x){return (1+(x.i>>1))+(x.i%2?'… ':'. ')+x.s}
+ function moveName(x){return x.num+(x.who?'… ':'. ')+x.s}
  for(const x of moves)btn(moveName(x)+' · '+labels[x.grade],()=>{selected=x.i;open(3)},grid,(x.grade>=3?'loss':x.grade===2?'mist':'')+(x.i===selected?' on':''))
  }
  tabs.slice(0,4).forEach((a,i)=>a.onclick=()=>open(i))
@@ -697,7 +743,7 @@ function academy(){
  $('explore').onclick=()=>pick(g.n)
  $('practice').onclick=()=>{chosen=g.n;open(1)}
  $('report').onclick=()=>{
- if(last!==(g.id||g.localId||g.uci.join(' '))||!job&&!summary)start(g)
+ if(last!==(g.id||g.localId||g.fens[0]+' '+g.uci.join(' '))||!job&&!summary)start(g)
  open(3)
  }
  for(const v of read('archive',[]))done.add(v.n)
@@ -707,14 +753,14 @@ function academy(){
  $('academyBar').hidden=!setup&&mode!=='study'&&!g.result||!!net.q
  $('report').hidden=setup||!g.moves.length||!g.result&&mode!=='study'
  matchNote.hidden=true
- const id=g.id||g.localId||g.uci.join(' ')
+ const id=g.id||g.localId||g.fens[0]+' '+g.uci.join(' ')
  if((live()||net.q)&&lab.open)lab.close()
  if(!setup&&mode!=='study'&&!g.result&&job){stop();tried='Analyse suspendue pendant le jeu.'}
  if(!setup&&g.result){
  if((g.localId||g.id)&&!done.has(g.n)){done.add(g.n);save('done',[...done])}
  if(mode!=='study'&&id!==finishedId){
  finishedId=id
- if(g.moves.length&&(!g.mirror||g.leg===2))start(g)
+ if(g.moves.length&&(!g.mirror||g.leg===(g.rounds||2)))start(g)
  }
  if(mode!=='study'){
  $('again').textContent='Retour · couleurs inversées'
@@ -734,8 +780,8 @@ function academy(){
  },true)
  $('new').addEventListener('click',()=>{match=null})
  $('start').addEventListener('click',()=>{match=null})
- document.querySelectorAll('details summary').forEach(e=>{if(e.textContent.includes('V2.1'))e.textContent='Commandes de jeu · V2.8.1'})
- return {sync}
+ document.querySelectorAll('details summary').forEach(e=>{if(e.textContent.includes('V2.1'))e.textContent='Commandes de jeu · V3.2'})
+ return {sync,open}
 }
 function createHub(){
  const style=document.createElement('style')
@@ -899,7 +945,7 @@ function createHub(){
  btn($('jumpBar'),'Position du jour',()=>{home(false);$('daily').click()})
  btn($('academyBar'),'Carte',()=>atlas(g.n))
  $('dailyPlay').onclick=()=>{
- if(route('local',true,day())===false)return;$('mirror').checked=true;$('mirror').onchange()
+ if(route('local',true,day())===false)return;$('rounds32').value='2';$('mirror').checked=true;$('mirror').onchange()
  $('human').value='white';$('observe').value='30'
  toast('Défi du jour · Choisis ton niveau puis lance le match miroir.')
  }
@@ -1047,17 +1093,17 @@ function createHub(){
  input.disabled=true
  try{const v=await remote('talk',{id,text});if(g.id===id){input.value='';notify(v)}}catch(e){toast(e.message)}finally{input.disabled=false;input.focus()}
  }
- function options(){return {mirror:$('mirror').checked,prep:Number($('observe').value),open:$('shareGame').checked}}
+ function options(){return {mirror:$('mirror').checked,rounds:$('mirror').checked?Number($('rounds32').value):1,prep:Number($('observe').value),open:$('shareGame').checked}}
  function begin(){
  const o=options()
- g.mirror=o.mirror;g.prep=o.prep;g.startAt=Date.now()+1000*g.prep;g.stamp=g.startAt
+ g.mirror=o.mirror;g.rounds=o.rounds;g.prep=o.prep;g.startAt=Date.now()+1000*g.prep;g.stamp=g.startAt
  }
  function prep(){
  const left=mode!=='study'&&!setup&&!g.result&&g.startAt?Math.max(0,Math.ceil((g.startAt-Date.now())/1000)):0
  if(left){
  observing=true
  $('prepNote').hidden=false
- $('prepNote').textContent=(g.leg===2?'Retour · '+g.first+' · ':'')+'Observation · '+left+' s'
+ $('prepNote').textContent=(g.leg>1?'Manche '+g.leg+' · '+g.first+' · ':'')+'Observation · '+left+' s'
  }else if(observing){
  observing=false
  $('prepNote').hidden=true
@@ -1092,22 +1138,22 @@ function createHub(){
  if(prep()){$('claim').disabled=true;$('draw').disabled=true}
  if(!setup&&mode!=='study'){
  if(g.mirror) {
- $('matchLabel').textContent+=' · Miroir '+(g.leg||1)+'/2'
- if(g.leg===2&&g.result){
- const score=result(g.first)+1-result(g.result)
- $('matchLabel').textContent+=' · '+(g.players?.[1]||'Blancs à l’aller')+' '+score+' – '+(2-score)+' '+(g.players?.[0]||'Noirs à l’aller')
+ $('matchLabel').textContent+=' · Miroir '+(g.leg||1)+'/'+(g.rounds||2)
+ if(g.leg===(g.rounds||2)&&g.result){
+ const score=[...(g.previous||[g.first]),g.result].reduce((sum,r,i)=>sum+(i%2?1-result(r):result(r)),0)
+ $('matchLabel').textContent+=' · '+(g.players?.[1]||'Blancs à l’aller')+' '+score+' – ' +((g.rounds||2)-score)+' '+(g.players?.[0]||'Noirs à l’aller')
  }
  }
  if(g.result&&mode==='local'){
  record(g)
- if(g.mirror&&!g.leg&&cycle!==g.localId){
+ if(g.mirror&&(g.leg||1)<(g.rounds||2)&&cycle!==g.localId){
  cycle=g.localId
  const prev=g
  queueMicrotask(()=>{
  if(g!==prev||mode!=='local')return
- g=fresh(prev.n,prev.t,prev.inc);g.localId=gameId();g.mirror=true;g.leg=2;g.first=prev.result;g.prep=prev.prep
+ g=fresh(prev.n,prev.t,prev.inc);g.localId=gameId();g.mirror=true;g.rounds=prev.rounds||2;g.leg=(prev.leg||1)+1;g.previous=[...(prev.previous||[]),prev.result];g.first=prev.result;g.prep=prev.prep
  g.startAt=Date.now()+15000+g.prep*1000;g.stamp=g.startAt
- if(prev.bot){g.bot=other(prev.bot);g.skill=prev.skill;g.players=[...prev.players].reverse();flip=g.bot==='white'}
+ if(prev.bot){g.bot=other(prev.bot);g.skill=prev.skill;g.fish=prev.fish;g.players=[...prev.players].reverse();flip=g.bot==='white'}
  else flip=!flip
  go(0)
  })
@@ -1123,7 +1169,7 @@ function createHub(){
  }
  window.addEventListener('online',()=>{if(mode==='online')api('state')})
  home(true)
- return {sync,prep,evaluate,notify,options,begin,home}
+ return {sync,prep,evaluate,notify,options,begin,home,route}
 }
 function welcome281(){
  if(!hosted)return
