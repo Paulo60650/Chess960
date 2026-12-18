@@ -139,8 +139,8 @@ export function appearance(){
  <button id="viewBtn" class="fit" title="Changer de dimension">3D</button>
  <button id="styleBtn" class="fit" aria-label="Personnalisation" title="Personnalisation"><svg width="18" height="18" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><path d="M2 5h4m4 0h8M2 15h8m4 0h4"/><circle cx="8" cy="5" r="2.5"/><circle cx="12" cy="15" r="2.5"/></svg><span> Apparence</span></button>`)
  board.insertAdjacentHTML('afterend',`<div id="threeView" hidden></div>
- <div id="viewTools" hidden><small>Glisse une pièce pour jouer · Case vide pour tourner · Molette ou pince pour zoomer · Clic droit ou deux doigts pour déplacer</small>
- <button id="projection" aria-pressed="true" title="Alterner entre vue carrée et vue libre">Vue carrée</button><button id="shrink" aria-label="Dézoomer">−</button><button id="grow" aria-label="Zoomer">+</button>
+ <div id="viewTools" hidden><small>Vue libre · Glisse une pièce pour jouer · Case vide pour tourner ou incliner · Molette ou pince pour zoomer · Clic droit ou deux doigts pour déplacer</small>
+ <button id="shrink" aria-label="Dézoomer">−</button><button id="grow" aria-label="Zoomer">+</button>
  <button id="resetCam" title="Réinitialiser la caméra">Recentrer</button></div>`)
  document.body.insertAdjacentHTML('beforeend',`
  <dialog id="preferences" aria-labelledby="prefTitle">
@@ -322,37 +322,35 @@ function create3D(board,host,s){
  sq.userData.index=p.userData.index=i
  hits.push(sq,p);cells.push(sq);men.push(p);dots.push(dot)
  }
- let square=true,yaw=0,tilt=1.13,zoom=1,panX=0,panY=0,raf=0,side=0
+ const initialTilt=1.06,minTilt=.23,maxTilt=Math.PI/2
+ let yaw=0,tilt=initialTilt,zoom=1,panX=0,panY=0,raf=0,side=0
  const clamp=(n,lo,hi)=>Math.min(hi,Math.max(lo,n))
  function paint(){
  raf=0
  if(host.hidden||!host.clientWidth)return
- const width=host.clientWidth,height=host.clientHeight
- if(!height)return
- if(side!==width||canvas.height!==Math.floor(height*renderer.getPixelRatio())){
+ const {width,height}=canvas.getBoundingClientRect()
+ if(!width||!height)return
+ const dpr=Math.min(window.devicePixelRatio||1,2)
+ if(renderer.getPixelRatio()!==dpr)renderer.setPixelRatio(dpr)
+ if(side!==width||canvas.height!==Math.floor(height*dpr)){
  side=width;renderer.setSize(width,height,false)
  }
- // In square mode undo the foreshortening of the ground, keeping the height
- // of the pieces visible. The same projection is used for picking.
- const angle=square?Math.max(.94,tilt):tilt
- const sin=Math.sin(angle),cos=Math.cos(angle),factor=square?sin:1
+ // Oblique projection. Each ground axis spans the same number of CSS pixels.
+ // Bound the apparent height of pieces at low angles so they stay playable.
+ const rise=1.16*Math.cos(tilt)
+ const sin=1/Math.hypot(1,rise),cos=rise*sin
  const extent=4.23*(Math.abs(Math.cos(yaw))+Math.abs(Math.sin(yaw)))
  const ratio=width/height
- const f=(Math.max(extent,(extent*sin+.98*cos)/factor*ratio)+.12)/zoom
- camera.left=-f;camera.right=f;camera.top=f*factor/ratio;camera.bottom=-camera.top
+ const f=(Math.max(extent,(extent+.94*rise)*ratio)+.12)/zoom
+ camera.left=-f;camera.right=f;camera.top=f*sin/ratio;camera.bottom=-camera.top
  camera.position.set(20*Math.sin(yaw)*cos,.59+20*sin,20*Math.cos(yaw)*cos)
+ camera.up.set(-Math.sin(yaw)*sin,cos,-Math.cos(yaw)*sin)
  camera.lookAt(0,.59,0)
  camera.translateX(panX);camera.translateY(panY)
  camera.updateProjectionMatrix();renderer.render(scene,camera)
  }
  function draw(){if(!raf)raf=requestAnimationFrame(paint)}
- function projection(){
- id('projection').textContent=square?'Vue carrée':'Vue libre'
- id('projection').setAttribute('aria-pressed',String(square))
- draw()
- }
- id('projection').onclick=()=>{square=!square;tilt=square?1.13:.83;zoom=1;panX=panY=0;projection()}
- const reset=()=>{square=true;yaw=panX=panY=0;tilt=1.13;zoom=1;projection()}
+ const reset=()=>{yaw=panX=panY=0;tilt=initialTilt;zoom=1;draw()}
  function scale(v){zoom=clamp(v,.72,2.8);draw()}
  function refresh(){
  if(host.hidden||board.children.length!==64)return
@@ -437,8 +435,8 @@ function create3D(board,host,s){
  if(pointers.size===2){let d=gap();if(dist>5)scale(zoom*d/dist);dist=d}
  if(pointers.size>1||e.buttons===2||e.shiftKey){
  const step=2*camera.right/Math.max(1,side)/pointers.size
- panX=clamp(panX-dx*step,-5,5);panY=clamp(panY+dy*step*camera.top/camera.right,-5,5)
- }else{yaw-=dx*.009;tilt=clamp(tilt+dy*.008,square?.94:.23,1.56)}
+ panX=clamp(panX-dx*step,-5,5);panY=clamp(panY+dy*step*camera.top/camera.right*side/Math.max(1,canvas.getBoundingClientRect().height),-5,5)
+ }else{yaw-=dx*.009;tilt=clamp(tilt+dy*.008,minTilt,maxTilt)}
  draw()
  }
  canvas.onpointerup=e=>{
@@ -459,8 +457,8 @@ function create3D(board,host,s){
  switch(e.key){
  case 'ArrowLeft':yaw+=.15;break
  case 'ArrowRight':yaw-=.15;break
- case 'ArrowUp':tilt=clamp(tilt+.1,square?.94:.23,1.56);break
- case 'ArrowDown':tilt=clamp(tilt-.1,square?.94:.23,1.56);break
+ case 'ArrowUp':tilt=clamp(tilt+.1,minTilt,maxTilt);break
+ case 'ArrowDown':tilt=clamp(tilt-.1,minTilt,maxTilt);break
  case '+':scale(zoom*1.12);break
  case '-':scale(zoom/1.12);break
  case '0':reset();break
